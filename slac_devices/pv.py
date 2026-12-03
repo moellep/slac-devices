@@ -13,6 +13,10 @@ Differences from ``epics.PV``:
 - `PV.get_ctrlvars` returns only ``enum_strs``, the one control value devices use;
 - `PV.put` returns 1 on success and None on any failure;
 - callbacks get an enum's value as its choice string, not its index.
+
+Temporary: this keeps the device classes' ``controls_information.PVs`` API
+working while they move to `slac_devices.element` accessors, which hold a
+`Channel` directly. Remove it when no device class uses `PVSet`.
 """
 
 from pykern.pkdebug import pkdc, pkdexc, pkdlog, pkdp
