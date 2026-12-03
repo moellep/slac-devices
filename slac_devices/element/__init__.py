@@ -2,13 +2,16 @@
 
 Adapted from slicops http://github.com/slaclab/slicops/
 
+A `Device` is looked up by name in slac-db; its accessors are named control
+system values, each holding a `slac_devices._channel.Channel`.
+
 :copyright: Copyright (c) 2024 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
 :license: http://github.com/slaclab/slicops/LICENSE
 """
 
 from pykern.pkcollections import PKDict
 from pykern.pkdebug import pkdc, pkdexc, pkdlog, pkdp
-import epics
+import slac_devices._channel
 import threading
 
 import slac_db.device
@@ -33,9 +36,7 @@ class DeviceError(RuntimeError):
 
 class DeviceCollection(PKDict):
     def __init__(self, device_names):
-        super().__init__(
-            {dn: Device(dn) for dn in device_names}
-        )
+        super().__init__({dn: Device(dn) for dn in device_names})
 
 
 class Device:
@@ -115,64 +116,80 @@ class _Accessor:
 
     Attributes:
         device (Device): object holding this accessor
-        meta (PKDict): meta data about the accessor, e.g. csi_name, writable
+        meta (PKDict): meta data about the accessor, e.g. cs_address, py_type, writable
     """
 
     def __init__(self, device, accessor_name):
         self.device = device
         self.accessor_name = accessor_name
         self.meta = device.meta.accessor[accessor_name]
-        # Not included in db yet. Stopgap to remove.
+        # Not in slac-db's accessors table yet. Stopgap to remove.
         self.meta.writable = True
         self._callback = None
+        self._channel = None
         self._destroyed = False
+        self._image_shape = None
         self._lock = threading.Lock()
-        self._initialized = threading.Event()
-        self._initializing = False
-        # Defer initialization
-        self._cs = None
+
+    @property
+    def channel_address(self):
+        """Address for clients that connect on their own, such as PyDM widgets
+
+        Returns:
+            str: protocol and PV name, e.g. ``ca://WIRE:IN20:561:MOTR``
+        """
+        # POSIT: _channel speaks only Channel Access for now
+        return "ca://" + self.meta.cs_address
+
+    @property
+    def choices(self):
+        """Enum choice strings, in index order
+
+        Returns:
+            tuple: choices, or empty if the value is not an enum
+        """
+        try:
+            return self._channel_get().get_choices(timeout=_TIMEOUT)
+        except slac_devices._channel.ChannelError as e:
+            raise DeviceError(f"unable to get choices error={e} {self}") from e
 
     def destroy(self):
         """Stop all monitoring and disconnect from accessor"""
-        if self._destroyed:
-            return
         with self._lock:
             if self._destroyed:
                 return
             self._destroyed = True
-            self._initializing = False
             self._callback = None
-            if (p := self._cs) is None:
-                return
-            self._cs = None
-            self._initialized.set()
-        try:
-            # Clears all callbacks
-            p.disconnect()
-        except Exception as e:
-            pkdlog("error={} {} stack={}", e, self, pkdexc())
+            c = self._channel
+            self._channel = None
+        if c is not None:
+            c.destroy()
 
     def get(self):
         """Read from control system
 
         Returns:
-            object: the value from the accessor converted to a Python type
+            object: the value from the accessor converted to a Python type; an
+            enum's index, not its choice string
         """
-        p = self.__cs()
-        if (rv := p.get(timeout=_TIMEOUT)) is None:
-            raise DeviceError(f"unable to get {self}")
-        if not p.connected:
-            raise DeviceError(f"disconnected {self}")
-        return self._fixup_read(rv)
+        c = self._channel_get()
+        s = self._image_shape_get()
+        try:
+            v = c.get(timeout=_TIMEOUT, enum_index=True)
+        except slac_devices._channel.ChannelError as e:
+            raise DeviceError(f"unable to get error={e} {self}") from e
+        return self._fixup_read(v, s)
 
     def monitor(self, callback):
         """Monitor accessor and call callback with updates and connection changes
 
-        The argument to the callback is a `PKDict` with one or more of:
+        `get` and `put` may be called while monitoring.
+
+        The argument to the callback is a `PKDict` with ``accessor`` and one or more of:
             error : str
                 error occured in the values from the callback (unlikely)
             value : object
-                control system reported this change
+                control system reported this change, as `get` would return it
             connected : bool
                 connection state changed: True if connected
 
@@ -183,10 +200,11 @@ class _Accessor:
             self._assert_not_destroyed()
             if self._callback:
                 raise AssertionError("may only call monitor once")
-            if self._cs or self._initializing:
-                raise AssertionError("monitor must be called before get/put")
             self._callback = callback
-        self.__cs()
+        c = self._channel_get()
+        # Callbacks can't read other accessors, so read the shape now
+        s = self._image_shape_get()
+        c.monitor(lambda u: self._on_update(u, s), enum_index=True)
 
     def monitor_stop(self):
         """Stops monitoring accessor"""
@@ -194,32 +212,42 @@ class _Accessor:
             if self._destroyed or not self._callback:
                 return
             self._callback = None
+            c = self._channel
+        if c is not None:
+            c.monitor_stop()
 
     def put(self, value):
-        """Set accessor to value
+        """Set accessor to value, without waiting for the IOC to process it
 
         Args:
             value (object): Value to write to control system
         """
-        # ECA_NORMAL == 0 and None is normal, too, apparently
-        p = self.__cs()
-        value = self._fixup_write(value)
-        if (e := p.put(value)) != 1:
-            raise DeviceError(f"put error={e} value={value} {self}")
-        if not p.connected:
-            raise DeviceError(f"disconnected {self}")
+        c = self._channel_get()
+        v = self._fixup_write(value)
+        try:
+            c.put(v, wait=False)
+        except slac_devices._channel.ChannelError as e:
+            raise DeviceError(f"put error={e} value={v} {self}") from e
+
+    def __repr__(self):
+        return f"<_Accessor {self.device.device_name}.{self.accessor_name} {self.meta.cs_address}>"
 
     def _assert_not_destroyed(self):
         if self._destroyed:
             raise AssertionError(f"destroyed {self}")
 
-    def _fixup_read(self, raw):
-        def _reshape(image):
-            return image.reshape(self._image_shape)
+    def _channel_get(self):
+        with self._lock:
+            self._assert_not_destroyed()
+            if self._channel is None:
+                self._channel = slac_devices._channel.Channel(self.meta.cs_address)
+            return self._channel
+
+    def _fixup_read(self, raw, image_shape):
         if self.meta.py_type == bool:
             return bool(raw)
-        if self.accessor_name == "image":
-            return _reshape(raw)
+        if image_shape is not None:
+            return raw.reshape(image_shape)
         return raw
 
     def _fixup_write(self, raw):
@@ -235,63 +263,28 @@ class _Accessor:
             raise AccessorPutError(f"unhandled py_type={self.meta.py_type} {self}")
         return value
 
-    def _on_connection(self, **kwargs):
-        try:
-            if "conn" not in kwargs:
-                # This shouldn't happen
-                pkdlog("missing 'conn' in kwargs={}", kwargs)
-                self._run_callback(error="missing conn")
-            else:
-                self._run_callback(connected=kwargs["conn"])
-        except Exception as e:
-            pkdlog("error={} {} stack={}", e, self, pkdexc())
-            raise
+    def _image_shape_get(self):
+        """(rows, columns) of an image accessor from the device, or None for other accessors"""
+        if self.accessor_name != "image":
+            return None
+        if self._image_shape is None:
+            # TODO(robnagler) need a better way of dealing with this
+            self._image_shape = (self.device.get("n_row"), self.device.get("n_col"))
+        return self._image_shape
 
-    def _on_value(self, **kwargs):
-        try:
-            if (v := kwargs.get("value")) is None:
-                pkdlog("missing 'value' in kwargs={} {}", kwargs, self)
-                self._run_callback(error="missing value or None")
-            else:
-                if self.meta.accessor_name == "image" and not len(v):
-                    pkdlog("empty image received {}", self)
-                    return
-                self._run_callback(value=self._fixup_read(v))
-        except Exception as e:
-            pkdlog("error={} {} stack={}", e, self, pkdexc())
-            raise
-
-    def __cs(self):
-        with self._lock:
-            self._assert_not_destroyed()
-            if self._cs:
-                return self._cs
-            if not (i := self._initializing):
-                self._initializing = True
-        if i:
-            self._initialized.wait(timeout=_TIMEOUT)
-        else:
-            k = (
-                PKDict(callback=self._on_value, auto_monitor=True)
-                if self._callback
-                else PKDict()
-            )
-            if self.accessor_name == "image":
-                # TODO(robnagler) this has to be done here, because you can't get accessor
-                # from within a monitor callback.
-                # TODO(robnagler) need a better way of dealing with this
-                self._image_shape = (self.device.get("n_row"), self.device.get("n_col"))
-            self._cs = epics.PV(
-                self.meta.cs_address,
-                connection_callback=self._on_connection,
-                connection_timeout=_TIMEOUT,
-                **k,
-            )
-            self._initialized.set()
-        return self._cs
-
-    def __repr__(self):
-        return f"<_Accessor {self.device.device_name}.{self.accessor_name} {self.meta.cs_address}>"
+    def _on_update(self, update, image_shape):
+        # Called on the client library's thread: see _channel.Channel._on_value
+        if "connected" in update:
+            self._run_callback(connected=update.connected)
+            return
+        if (v := update.get("value")) is None:
+            pkdlog("missing 'value' in update={} {}", update, self)
+            self._run_callback(error="missing value or None")
+            return
+        if image_shape is not None and not len(v):
+            pkdlog("empty image received {}", self)
+            return
+        self._run_callback(value=self._fixup_read(v, image_shape))
 
     def _run_callback(self, **kwargs):
         k = PKDict(accessor=self, **kwargs)

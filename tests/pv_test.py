@@ -94,7 +94,7 @@ def test_import_does_not_load_epics():
                 sys.executable,
                 "-c",
                 "import sys\n"
-                + "import slac_devices.reader, slac_devices.ict, slac_devices.toroid\n"
+                + "import slac_devices.element, slac_devices.reader, slac_devices.ict, slac_devices.toroid\n"
                 + "print('epics' in sys.modules, 'slac_tools' in sys.modules)\n",
             ],
             capture_output=True,

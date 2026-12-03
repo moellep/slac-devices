@@ -3,6 +3,9 @@
 from pykern.pkcollections import PKDict
 import pytest
 
+#: slac-db's DEV_CAMERA (slac_db.create.dummy): acquire choices and image size
+_CAMERA = PKDict(acquire_choices=("Done", "Acquire"), n_col=50, n_row=65)
+
 _ENUM_CHOICES = ("Off", "On", "Fault")
 
 #: seconds to wait for the IOC to answer its first read
@@ -20,7 +23,7 @@ def ioc():
     """Run the IOC for one test module
 
     Returns:
-        PKDict: ``enum_choices``, ``put_delay`` and ``stall_delay``
+        PKDict: ``camera``, ``enum_choices``, ``put_delay`` and ``stall_delay``
     """
     from slicops import unit_util
     import epics
@@ -39,11 +42,13 @@ def ioc():
                 epics.ca.initialize_libca()
                 _wait_for_ioc()
                 yield PKDict(
+                    camera=_CAMERA,
                     enum_choices=_ENUM_CHOICES,
                     put_delay=_PUT_DELAY,
                     stall_delay=_STALL_DELAY,
                 )
             finally:
+                _destroy_channels()
                 epics.ca.finalize_libca()
                 p.kill()
                 p.join()
@@ -53,6 +58,21 @@ def ioc():
             del os.environ[k]
         os.environ.update(e)
         epics.ca.initialize_libca()
+
+
+def _destroy_channels():
+    """Destroy channels tests left open, before libca is finalized
+
+    A pyepics PV collected after finalize_libca crashes the process.
+    """
+    from slac_devices import _channel
+    import gc
+
+    with _channel._channels_lock:
+        c = list(_channel._channels)
+    for x in c:
+        x.destroy()
+    gc.collect()
 
 
 def _run_ioc():
@@ -65,6 +85,20 @@ def _run_ioc():
         return instance.value
 
     class _Group(PVGroup):
+        camera_acquire = pvproperty(
+            name="13SIM1:cam1:Acquire",
+            value=_CAMERA.acquire_choices[0],
+            enum_strings=_CAMERA.acquire_choices,
+            dtype=ChannelType.ENUM,
+        )
+        camera_image = pvproperty(
+            name="13SIM1:image1:ArrayData",
+            value=[float(i) for i in range(_CAMERA.n_row * _CAMERA.n_col)],
+            max_length=_CAMERA.n_row * _CAMERA.n_col,
+        )
+        camera_n_bits = pvproperty(name="13SIM1:cam1:N_OF_BITS", value=12)
+        camera_n_col = pvproperty(name="13SIM1:cam1:SizeX", value=_CAMERA.n_col)
+        camera_n_row = pvproperty(name="13SIM1:cam1:SizeY", value=_CAMERA.n_row)
         enum = pvproperty(
             name="TEST:ENUM",
             value="On",

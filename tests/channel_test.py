@@ -208,6 +208,29 @@ def test_monitor(ioc):
         c.destroy()
 
 
+def test_monitor_enum_index(ioc):
+    from pykern.pkunit import pkeq, pkok
+    from slac_devices import _channel
+    import threading
+
+    u = []
+    e = threading.Event()
+
+    def _callback(update):
+        u.append(update)
+        if update.get("value") == 2:
+            e.set()
+
+    c = _channel.Channel("TEST:ENUM")
+    try:
+        c.monitor(_callback, enum_index=True)
+        c.put("Fault")
+        pkok(e.wait(timeout=5), "no index 2 update in updates={}", u)
+    finally:
+        c.put("On")
+        c.destroy()
+
+
 def test_put(ioc):
     from pykern.pkunit import pkeq
     from slac_devices import _channel

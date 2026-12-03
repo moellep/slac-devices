@@ -60,6 +60,7 @@ class Channel:
         self._choices = None
         self._destroyed = False
         self._lock = threading.Lock()
+        self._monitor_enum_index = False
         self._monitor_pv = None
         self._pv = None
         self._timestamp = None
@@ -130,7 +131,7 @@ class Channel:
             return self._choices
         return self._read_choices(self._connected_pv(None), timeout)
 
-    def monitor(self, callback):
+    def monitor(self, callback, enum_index=False):
         """Call callback on value and connection changes until `monitor_stop`
 
         The argument to the callback is a `PKDict` with ``channel`` and one of:
@@ -142,6 +143,7 @@ class Channel:
 
         Args:
             callback (callable): accepts one `PKDict`
+            enum_index (bool): pass an enum's index, not its choice string [False]
         """
         import epics
 
@@ -150,6 +152,7 @@ class Channel:
             if self._callback is not None:
                 raise AssertionError(f"already monitoring {self}")
             self._callback = callback
+            self._monitor_enum_index = enum_index
         # Not under self._lock: if the CA channel is already connected,
         # epics.PV calls _on_connection before returning, which takes the lock.
         # form="ctrl" puts enum_strs in each update, so _on_value can map
@@ -265,7 +268,10 @@ class Channel:
             self._timestamp = timestamp
             if enum_strs:
                 self._choices = tuple(enum_strs)
-                value = self._choice(self._choices, value)
+                # Validates the index even when it is passed on
+                c = self._choice(self._choices, value)
+                if not self._monitor_enum_index:
+                    value = c
             self._run_callback(value=value)
         except Exception as e:
             pkdlog("error={} {} stack={}", e, self, pkdexc())
