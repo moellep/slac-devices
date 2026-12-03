@@ -40,7 +40,7 @@ class TestBeampathDeviceCounts(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("epics.PV.get_ctrlvars")
+        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
         self.mock_ctrl = self.mock_magnet_pv_patch.start()
         self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
 
@@ -81,7 +81,7 @@ class TestBeampathFindDevice(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("epics.PV.get_ctrlvars")
+        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
         self.mock_ctrl = self.mock_magnet_pv_patch.start()
         self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
 
@@ -160,7 +160,7 @@ class TestBeampathAggregationMethods(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("epics.PV.get_ctrlvars")
+        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
         self.mock_ctrl = self.mock_magnet_pv_patch.start()
         self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
 
@@ -286,7 +286,7 @@ class TestBeampathProperties(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("epics.PV.get_ctrlvars")
+        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
         self.mock_ctrl = self.mock_magnet_pv_patch.start()
         self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
 

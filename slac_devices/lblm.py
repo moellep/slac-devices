@@ -18,8 +18,7 @@ from slac_devices.device import (
     Metadata,
     PVSet,
 )
-from slac_timing import Buffer
-from epics import PV
+from slac_devices.pv import PV
 
 EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
 
@@ -66,8 +65,9 @@ class LBLM(Device):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
-    def fast_buffer(self, buffer: Buffer, **kwargs):
+    def fast_buffer(self, buffer, **kwargs):
         """Retrieve fast signal data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         return buffer.get(f"{self.controls_information.control_name}:FAST", **kwargs)
 
     @property
@@ -112,15 +112,17 @@ class LBLM(Device):
         except ValidationError as e:
             print("Bypass must be a boolean:", e)
 
-    def i0_loss_buffer(self, buffer: Buffer, **kwargs):
+    def i0_loss_buffer(self, buffer, **kwargs):
         """Retrieve I0 Loss data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         pv = self.controls_information.PVs.i0_loss
         if pv is None:
             raise ValueError("i0_loss PV is not configured for this LBLM")
         return buffer.get(pv.pvname, **kwargs)
 
-    def gated_integral_buffer(self, buffer: Buffer, **kwargs):
+    def gated_integral_buffer(self, buffer, **kwargs):
         """Get Gated Integral data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         pv = self.controls_information.PVs.gated_integral
         if pv is None:
             raise ValueError("gated_integral PV is not configured for this LBLM")

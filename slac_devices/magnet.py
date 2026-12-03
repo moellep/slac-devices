@@ -21,7 +21,7 @@ from slac_devices.device import (
     Metadata,
     PVSet,
 )
-from epics import PV
+from slac_devices.pv import PV
 
 
 class MagnetPVSet(PVSet):

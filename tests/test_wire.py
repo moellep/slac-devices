@@ -66,7 +66,7 @@ class WireTest(TestCase):
         }
 
         # 1) Patch PV ctrlvars before wire construction
-        self.ctrl_options_patch = patch("epics.PV.get_ctrlvars", new_callable=Mock)
+        self.ctrl_options_patch = patch("slac_devices.pv.PV.get_ctrlvars", new_callable=Mock)
         self.mock_ctrl_options = self.ctrl_options_patch.start()
 
         # Set up some mocks that are needed for all test-cases.
@@ -99,7 +99,7 @@ class WireTest(TestCase):
         }
 
         # 2) Patch the PV class before wire construction so all PVs are mocks
-        self.pv_class_patch = patch("slac_tools.lazy_pv.PV", autospec=True)
+        self.pv_class_patch = patch("slac_devices._channel.Channel", autospec=True)
         self.mock_pv_class = self.pv_class_patch.start()
 
         # The instance every PV() call returns

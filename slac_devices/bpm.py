@@ -15,8 +15,7 @@ from slac_devices.device import (
     Metadata,
     PVSet,
 )
-from slac_timing import Buffer
-from epics import PV
+from slac_devices.pv import PV
 
 EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
 
@@ -57,8 +56,9 @@ class BPM(Device):
         """Get TMIT value"""
         return self.controls_information.PVs.x.get()
 
-    def x_buffer(self, buffer: Buffer, **kwargs):
+    def x_buffer(self, buffer, **kwargs):
         """Retrieve X signal data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         return buffer.get(f"{self.controls_information.control_name}:X", **kwargs)
 
     @property
@@ -66,8 +66,9 @@ class BPM(Device):
         """Get TMIT value"""
         return self.controls_information.PVs.y.get()
 
-    def y_buffer(self, buffer: Buffer, **kwargs):
+    def y_buffer(self, buffer, **kwargs):
         """Retrieve Y signal data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         return buffer.get(f"{self.controls_information.control_name}:Y", **kwargs)
 
     @property
@@ -75,8 +76,9 @@ class BPM(Device):
         """Get TMIT value"""
         return self.controls_information.PVs.tmit.get()
 
-    def tmit_buffer(self, buffer: Buffer, **kwargs):
+    def tmit_buffer(self, buffer, **kwargs):
         """Retrieve TMIT signal data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         return buffer.get(f"{self.controls_information.control_name}:TMIT", **kwargs)
 
 

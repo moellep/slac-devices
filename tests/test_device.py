@@ -9,7 +9,7 @@ from slac_devices.device import (
     ApplyDeviceCallbackError,
     RemoveDeviceCallbackError,
 )
-from epics import PV
+from slac_devices.pv import PV
 
 
 class TestDevice(unittest.TestCase):

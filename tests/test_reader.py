@@ -17,7 +17,7 @@ class TestMagnetReader(unittest.TestCase):
         self.typical_config = os.path.join(self.config_location, "typical_magnet.yaml")
         self.bad_config = os.path.join(self.config_location, "bad_magnet.yaml")
         # set up patch so that each magnet is constructured with ALL ctrl options
-        self.ctrl_options_patch = patch("epics.PV.get_ctrlvars", new_callable=MagicMock)
+        self.ctrl_options_patch = patch("slac_devices.pv.PV.get_ctrlvars", new_callable=MagicMock)
         self.mock_ctrl_options = self.ctrl_options_patch.start()
         self.mock_ctrl_options.return_value = {"enum_strs": tuple("READY")}
         return super().setUp()
@@ -132,7 +132,7 @@ class TestAreaReader(unittest.TestCase):
         self.assertIsInstance(result, Area)
         self.assertIsNone(result.bpms)
 
-    @patch("epics.PV.get_ctrlvars", new_callable=MagicMock)
+    @patch("slac_devices.pv.PV.get_ctrlvars", new_callable=MagicMock)
     def test_create_area_supports_tcavs(self, mock_get_ctrlvars):
         mock_get_ctrlvars.return_value = {"enum_strs": ("OFF", "ON")}
         with patch("slac_devices.reader.slac_db.get_device") as mock_get_device:
@@ -174,7 +174,7 @@ class TestAreaReader(unittest.TestCase):
 
 class TestCreateManyDevices(unittest.TestCase):
     def setUp(self) -> None:
-        self.ctrl_options_patch = patch("epics.PV.get_ctrlvars", new_callable=MagicMock)
+        self.ctrl_options_patch = patch("slac_devices.pv.PV.get_ctrlvars", new_callable=MagicMock)
         self.mock_ctrl_options = self.ctrl_options_patch.start()
         self.mock_ctrl_options.return_value = {"enum_strs": tuple("READY")}
         return super().setUp()

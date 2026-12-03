@@ -15,7 +15,7 @@ from slac_devices.device import (
     PVSet,
 )
 
-from epics import PV
+from slac_devices.pv import PV
 import h5py
 from pydantic import Field, SerializeAsAny, PositiveFloat
 import numpy as np

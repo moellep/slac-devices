@@ -9,3 +9,6 @@ __pycache__/
 *$py.class
 *.egg-info/
 *.egg
+
+# pykern.pkunit work directories
+*_work/

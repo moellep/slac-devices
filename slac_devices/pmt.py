@@ -13,8 +13,7 @@ from slac_devices.device import (
     Metadata,
     PVSet,
 )
-from slac_timing import Buffer
-from epics import PV
+from slac_devices.pv import PV
 
 EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
 
@@ -46,8 +45,9 @@ class PMT(Device):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
-    def qdcraw_buffer(self, buffer: Buffer, **kwargs):
+    def qdcraw_buffer(self, buffer, **kwargs):
         """Retrieve QDCRAW signal data from timing buffer"""
+        # buffer is a slac_timing.Buffer
         return buffer.get(f"{self.controls_information.control_name}:QDCRAW", **kwargs)
 
     @property

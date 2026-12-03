@@ -1,8 +1,7 @@
 import slac_devices
 from pydantic import SerializeAsAny, ConfigDict, field_validator, field_serializer
 from typing import List, Union, Callable, Dict, Optional
-from epics import PV
-from slac_tools import LazyPV
+from slac_devices.pv import PV
 
 
 class PVSet(slac_devices.BaseModel):
@@ -12,16 +11,14 @@ class PVSet(slac_devices.BaseModel):
         frozen=True,
     )
 
-    @field_validator("*", mode="wrap")
-    def validate_pv_fields(cls, v, handler) -> LazyPV:
-        if v is None:
-            return None
-        if isinstance(v, LazyPV):
+    @field_validator("*", mode="before")
+    def validate_pv_fields(cls, v):
+        if v is None or isinstance(v, PV):
             return v
-        return LazyPV(v)
+        return PV(v)
 
     @field_serializer("*", when_used="unless-none")
-    def serialize_pv_fields(self, v: LazyPV, _info) -> str:
+    def serialize_pv_fields(self, v: PV, _info) -> str:
         return v.pvname
 
 
@@ -153,7 +150,7 @@ class Device(slac_devices.BaseModel):
         """
         Check if a given callback function is already applied to a PV object
         :param pv: an EPICS PV object associated with the class
-        :type pv: :class:`epics.PV`
+        :type pv: :class:`slac_devices.pv.PV`
         :param callback_function: The function that will be checked against the pv callback list
         :type callback_function: Callable
         :return: True if callback is already assigned, False is not.

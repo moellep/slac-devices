@@ -30,7 +30,7 @@ class MagnetTest(TestCase):
             "DEGAUSS": None,
         }
         # set up patch so that each magnet is constructured with ALL ctrl options
-        self.ctrl_options_patch = patch("epics.PV.get_ctrlvars", new_callable=Mock)
+        self.ctrl_options_patch = patch("slac_devices.pv.PV.get_ctrlvars", new_callable=Mock)
         self.mock_ctrl_options = self.ctrl_options_patch.start()
         self.mock_ctrl_options.return_value = {
             "enum_strs": tuple(self.options_and_getter_function.keys())
@@ -123,7 +123,7 @@ class MagnetTest(TestCase):
         self.assertEqual(self.magnet.name, "SOL1B")
 
     def test_ctrl_options_are_lazy_loaded(self) -> None:
-        # mock_ctrl_options patches epics.PV.get_ctrlvars; accessing
+        # mock_ctrl_options patches slac_devices.pv.PV.get_ctrlvars; accessing
         # ctrl_options for the first time should trigger exactly one call
         # to get_ctrlvars(timeout=1).
         self.mock_ctrl_options.assert_not_called()
@@ -154,31 +154,31 @@ class MagnetTest(TestCase):
         self.magnet.l_eff = 0.05
         self.assertEqual(self.magnet.l_eff, 0.05)
 
-    @patch("epics.PV.get", new_callable=Mock)
+    @patch("slac_devices.pv.PV.get", new_callable=Mock)
     def test_bact(self, mock_pv_get) -> None:
         mock_pv_get.return_value = 0.1
         self.assertEqual(self.magnet.bact, 0.1)
         mock_pv_get.assert_called_once()
 
-    @patch("epics.PV.get", new_callable=Mock)
+    @patch("slac_devices.pv.PV.get", new_callable=Mock)
     def test_bdes(self, mock_pv_get) -> None:
         mock_pv_get.return_value = 0.5
         self.assertEqual(self.magnet.bdes, 0.5)
         mock_pv_get.assert_called_once()
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     def test_set_bdes(self, mock_pv_put) -> None:
         mock_pv_put.return_value = None
         self.magnet.bdes = 0.1
         mock_pv_put.assert_called_once_with(value=0.1, wait=True)
 
-    @patch("epics.PV.get", new_callable=Mock)
+    @patch("slac_devices.pv.PV.get", new_callable=Mock)
     def test_get_bctrl(self, mock_pv_get) -> None:
         mock_pv_get.return_value = 0.5
         self.assertEqual(self.magnet.bctrl, 0.5)
         mock_pv_get.assert_called_once()
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch(
         "slac_devices.magnet.Magnet.ctrl",
         new_callable=PropertyMock,
@@ -192,7 +192,7 @@ class MagnetTest(TestCase):
         self.magnet.bctrl = 3
         mock_pv_put.assert_called_once_with(value=3)
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch(
         "slac_devices.magnet.Magnet.ctrl",
         new_callable=PropertyMock,
@@ -206,7 +206,7 @@ class MagnetTest(TestCase):
         self.magnet.bctrl = "string"
         mock_pv_put.assert_not_called()
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch(
         "slac_devices.magnet.Magnet.ctrl",
         new_callable=PropertyMock,
@@ -220,14 +220,14 @@ class MagnetTest(TestCase):
         self.magnet.bctrl = 5
         mock_pv_put.assert_not_called()
 
-    @patch("epics.PV.get", new_callable=Mock)
+    @patch("slac_devices.pv.PV.get", new_callable=Mock)
     def test_get_ctrl_calls_pv_get(self, pv_get_mock) -> None:
         pv_get_mock.return_value = "Ready"
         value = self.magnet.ctrl
         self.assertEqual(value, "Ready")
         pv_get_mock.assert_called_once_with(as_string=True)
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch(
         "slac_devices.magnet.Magnet.ctrl",
         new_callable=PropertyMock,
@@ -244,7 +244,7 @@ class MagnetTest(TestCase):
             pv_put_mock.assert_called_once_with(self.magnet.ctrl_options[option])
             pv_put_mock.reset_mock()
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch(
         "slac_devices.magnet.Magnet.ctrl",
         new_callable=PropertyMock,
@@ -291,7 +291,7 @@ class MagnetTest(TestCase):
         mock_bdes.return_value = 0.01
         self.assertFalse(self.magnet.is_bact_settled(b_tolerance=0.001))
 
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch(
         "slac_devices.magnet.Magnet.ctrl",
         new_callable=PropertyMock,
@@ -332,8 +332,9 @@ class MagnetCollectionTest(TestCase):
             "TURN_ON",
             "DEGAUSS",
         ]
-        self.ctrl_options_patch = patch("epics.PV.get_ctrlvars", new_callable=Mock)
+        self.ctrl_options_patch = patch("slac_devices.pv.PV.get_ctrlvars", new_callable=Mock)
         self.mock_ctrl_options = self.ctrl_options_patch.start()
+        self.addCleanup(self.ctrl_options_patch.stop)
         self.mock_ctrl_options.return_value = {"enum_strs": tuple(self.options)}
         self.magnet_collection = create_magnet(area="GUNB")
         return super().setUp()
@@ -386,7 +387,7 @@ class MagnetCollectionTest(TestCase):
         "slac_devices.magnet.Magnet.is_bact_settled",
         new_callable=Mock,
     )
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch("slac_devices.magnet.Magnet.trim", new_callable=Mock)
     def test_set_bdes_with_args(
         self,
@@ -407,7 +408,7 @@ class MagnetCollectionTest(TestCase):
         "slac_devices.magnet.Magnet.is_bact_settled",
         new_callable=Mock,
     )
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch("slac_devices.magnet.Magnet.trim", new_callable=Mock)
     def test_set_bdes_with_bad_magnet_name(
         self, mock_trim, mock_bdes_put, mock_bact_settled
@@ -424,7 +425,7 @@ class MagnetCollectionTest(TestCase):
         "slac_devices.magnet.Magnet.is_bact_settled",
         new_callable=Mock,
     )
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch("slac_devices.magnet.Magnet.trim", new_callable=Mock)
     def test_scan_with_no_callable(
         self,
@@ -453,7 +454,7 @@ class MagnetCollectionTest(TestCase):
         "slac_devices.magnet.Magnet.is_bact_settled",
         new_callable=Mock,
     )
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch("slac_devices.magnet.Magnet.trim", new_callable=Mock)
     def test_scan_with_callable(
         self,
@@ -484,7 +485,7 @@ class MagnetCollectionTest(TestCase):
         "slac_devices.magnet.Magnet.is_bact_settled",
         new_callable=Mock,
     )
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch("slac_devices.magnet.Magnet.trim", new_callable=Mock)
     @patch(
         "slac_devices.magnet.MagnetCollection._seconds_since",
@@ -513,7 +514,7 @@ class MagnetCollectionTest(TestCase):
         "slac_devices.magnet.Magnet.is_bact_settled",
         new_callable=Mock,
     )
-    @patch("epics.PV.put", new_callable=Mock)
+    @patch("slac_devices.pv.PV.put", new_callable=Mock)
     @patch("slac_devices.magnet.Magnet.trim", new_callable=Mock)
     @patch(
         "slac_devices.magnet.MagnetCollection._seconds_since",

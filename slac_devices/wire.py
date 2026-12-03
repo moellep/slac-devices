@@ -17,8 +17,7 @@ from slac_devices.device import (
     Metadata,
     PVSet,
 )
-from slac_timing import Buffer
-from epics import PV
+from slac_devices.pv import PV
 
 EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
 
@@ -275,7 +274,8 @@ class Wire(Device):
         """Returns the on status of the wire scanner."""
         return self.controls_information.PVs.on_status.get()
 
-    def position_buffer(self, buffer: Buffer, **kwargs):
+    def position_buffer(self, buffer, **kwargs):
+        # buffer is a slac_timing.Buffer
         return buffer.get(f"{self.controls_information.control_name}:POSN", **kwargs)
 
     def retract(self):
