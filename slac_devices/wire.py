@@ -1,119 +1,25 @@
+"""Wire scanners, looked up by name in slac-db
+
+Read and write a wire's values with its accessors, e.g.
+``wire.get("motor_rbv")`` or ``wire.put("speed", v)``; `Wire` adds methods for
+operations with logic of their own. Metadata (``area``, ``detectors``,
+``jitter_bpms``, ...) is ``wire.meta``.
+
+:copyright: Copyright (c) 2026 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
+"""
+
 from enum import Enum
 from pydantic import (
     BaseModel,
     Field,
-    SerializeAsAny,
     field_validator,
 )
-from typing import (
-    Dict,
-    List,
-    Optional,
-    Union,
-)
-from slac_devices.device import (
-    Device,
-    ControlInformation,
-    Metadata,
-    PVSet,
-)
-from slac_devices.pv import PV
+from pykern.pkdebug import pkdc, pkdlog, pkdp
+from typing import Dict
+import slac_devices
+import slac_devices.element
 
-EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
-
-
-def validate_profile(v: str) -> str:
-    """Validate profile is X, Y, or U."""
-    if isinstance(v, str) and v.lower() in ["x", "y", "u"]:
-        return v.lower()
-    raise ValueError("profile must be X, Y, or U")
-
-
-def validate_range(v: list) -> list:
-    """Validate range has exactly 2 elements with first < second."""
-    if not isinstance(v, list) or len(v) != 2:
-        raise ValueError("range must be a list with exactly 2 elements")
-    if v[0] >= v[1]:
-        raise ValueError("first element must be smaller than second element")
-    return v
-
-
-def validate_integer(v) -> int:
-    """Validate value is a strict integer."""
-    if not isinstance(v, int) or isinstance(v, bool):
-        raise ValueError("value must be an integer")
-    return v
-
-
-def validate_boolean(v) -> bool:
-    """Validate value is a boolean."""
-    if not isinstance(v, bool):
-        raise ValueError("value must be a boolean")
-    return v
-
-
-class WirePVSet(PVSet):
-    abort_scan: PV
-    beam_rate: PV
-    enabled: Optional[PV] = None
-    homed: Optional[PV] = None
-    initialize: Optional[PV] = None
-    initialize_status: Optional[PV] = None
-    install_angle: Optional[PV] = None
-    motor: PV
-    motor_rbv: PV
-    mps_speed: PV
-    on_status: PV
-    retract: Optional[PV] = None
-    scan_pulses: PV
-    scan_status: Optional[PV] = None
-    speed: PV
-    speed_max: PV
-    speed_min: PV
-    start_scan: PV
-    temperature: Optional[PV] = None
-    timeout: Optional[PV] = None
-    torque_enable: Optional[PV] = None
-    use_u_wire: PV
-    use_x_wire: PV
-    use_y_wire: PV
-    u_size: PV
-    u_speed_calc: PV
-    u_wire_inner: PV
-    u_wire_outer: PV
-    x_size: PV
-    x_speed_calc: PV
-    x_wire_inner: PV
-    x_wire_outer: PV
-    y_size: PV
-    y_speed_calc: PV
-    y_wire_inner: PV
-    y_wire_outer: PV
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-
-class WireControlInformation(ControlInformation):
-    PVs: SerializeAsAny[WirePVSet]
-
-    def __init__(self, *args, **kwargs):
-        super(WireControlInformation, self).__init__(*args, **kwargs)
-
-
-class TMITLossBPMs(BaseModel):
-    upstream: List[str]
-    downstream: List[str]
-
-
-class WireMetadata(Metadata):
-    detectors: Union[List[str], Dict[str, List[str]]]
-    default_detector: Union[str, Dict[str, str]]
-    tmitloss: Optional[TMITLossBPMs] = None
-    jitter_bpms: Optional[List[str]] = None
-    charge_toroids: Optional[List[str]] = None
-    type: str
-    wire_type: str
+_PROFILES = ("x", "y", "u")
 
 
 class SpeedState(str, Enum):
@@ -147,6 +53,30 @@ class RangeStatus(BaseModel):
     scan_pulses: int = Field(description="Beam pulses per scan")
     beam_rate: float = Field(description="Beam rate (Hz)")
 
+    @classmethod
+    def from_values(cls, **kwargs):
+        """Decide the state from the profile's values
+
+        Args:
+            kwargs (dict): every field except ``state``
+        Returns:
+            RangeStatus: with ``state`` set
+        """
+        # Accessor values may be numpy scalars
+        k = {n: v if n == "profile" else float(v) for n, v in kwargs.items()}
+        k["scan_pulses"] = int(k["scan_pulses"])
+        if k["inner"] >= k["outer"]:
+            s = SpeedState.BAD_RANGE
+        elif not k["beam_rate"]:
+            s = SpeedState.NO_BEAM
+        elif k["speed"] >= k["speed_max"]:
+            s = SpeedState.TOO_FAST
+        elif k["speed"] <= k["speed_floor"]:
+            s = SpeedState.TOO_SLOW
+        else:
+            s = SpeedState.OK
+        return cls(state=s, **k)
+
     @property
     def valid(self) -> bool:
         return self.state == SpeedState.OK
@@ -167,417 +97,153 @@ class RangeStatus(BaseModel):
         return self.width * self.speed_max / self.speed
 
 
-class Wire(Device):
-    controls_information: SerializeAsAny[WireControlInformation]
-    metadata: SerializeAsAny[WireMetadata]
+class Wire(slac_devices.element.Device):
+    """Wire scanner
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-    def _repr_string(self) -> str:
-        """Build the string representation including active profiles and ranges."""
-        profiles = []
-        try:
-            if self.use_x_wire:
-                profiles.append(f"X[{self.x_wire_inner}-{self.x_wire_outer}]")
-            if self.use_y_wire:
-                profiles.append(f"Y[{self.y_wire_inner}-{self.y_wire_outer}]")
-            if self.use_u_wire:
-                profiles.append(f"U[{self.u_wire_inner}-{self.u_wire_outer}]")
-        except Exception:
-            # If PVs are unavailable, just skip profile info
-            pass
-
-        profiles_str = ", ".join(profiles) if profiles else "no profiles configured"
-        return f"Wire(name={self.name!r}, area={self.area!r}, profiles={profiles_str})"
-
-    def __repr__(self) -> str:
-        """Return the display string for this wire."""
-        return self._repr_string()
-
-    def active_profiles(self) -> List[str]:
-        """Return list of currently enabled profiles.
-
-        Returns:
-            List[str]: Profiles that are enabled (e.g., ['X', 'Y'])
-        """
-        active = []
-        try:
-            if self.use_x_wire:
-                active.append("x")
-            if self.use_y_wire:
-                active.append("y")
-            if self.use_u_wire:
-                active.append("u")
-        except Exception:
-            pass
-        return active
+    Attributes:
+        device_name (str): MAD name, e.g. ``WS28144``
+        meta (PKDict): slac-db metadata and accessors
+    """
 
     def abort_scan(self):
-        """Aborts active wire scan"""
-        self.controls_information.PVs.abort_scan.put(value=1)
+        """Abort the active scan"""
+        self.put("abort_scan", 1)
 
-    @property
-    def beam_rate(self):
-        """Returns current beam rate"""
-        return self.controls_information.PVs.beam_rate.get()
-
-    @property
-    def enabled(self):
-        """Returns the enabled state of the wire sacnner"""
-        return self.controls_information.PVs.enabled.get()
-
-    @property
-    def homed(self):
-        """Checks if the wire is in the home position."""
-        return self.controls_information.PVs.homed.get()
-
-    @property
-    def initialize_status(self):
-        """Checks if the wire scanner device has been initialized."""
-        return self.controls_information.PVs.initialize_status.get()
-
-    def initialize(self) -> None:
-        self.controls_information.PVs.initialize.put(value=1)
-
-    @property
-    def install_angle(self):
-        """Returns the wire scanner install angle in degrees."""
-        return self.controls_information.PVs.install_angle.get()
-
-    @property
-    def motor(self):
-        """Returns the readback from the MOTR PV"""
-        return self.controls_information.PVs.motor.get()
-
-    @motor.setter
-    def motor(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.motor.put(value=val)
-
-    @property
-    def motor_rbv(self):
-        """Returns the .RBV from the MOTR PV"""
-        return self.controls_information.PVs.motor_rbv.get()
-
-    @property
-    def mps_speed(self):
-        """Returns the MPS (Machine Protection System) speed limit in um/s.
-
-        Converts from the native mm/s unit to um/s for consistency with
-        other speed properties.
-        """
-        return self.controls_information.PVs.mps_speed.get() * 1000
-
-    @property
-    def on_status(self):
-        """Returns the on status of the wire scanner."""
-        return self.controls_information.PVs.on_status.get()
-
-    def position_buffer(self, buffer, **kwargs):
-        # buffer is a slac_timing.Buffer
-        return buffer.get(f"{self.controls_information.control_name}:POSN", **kwargs)
-
-    def retract(self):
-        """Retracts the wire scanner"""
-        self.controls_information.PVs.retract.put(value=1)
-
-    @property
-    def scan_pulses(self):
-        """Returns the number of scan pulses requested"""
-        return self.controls_information.PVs.scan_pulses.get()
-
-    @scan_pulses.setter
-    def scan_pulses(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.scan_pulses.put(value=val)
-
-    @property
-    def scan_status(self):
-        """Returns the current scan status."""
-        if self.controls_information.PVs.scan_status is not None:
-            return self.controls_information.PVs.scan_status.get()
-        else:
-            raise AttributeError("scan_status PV is not defined for this device")
-
-    def set_range(self, profile: str, val: list) -> None:
-        self._set_profile_range(profile, val)
-
-    @property
-    def speed(self):
-        """Returns the current calculated speed of the wire scanner."""
-        return self.controls_information.PVs.speed.get()
-
-    @speed.setter
-    def speed(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.speed.put(value=val)
-
-    @property
-    def speed_max(self):
-        """Returns the wire scanner maximum speed in um/s"""
-        return self.controls_information.PVs.speed_max.get()
-
-    @property
-    def speed_min(self):
-        """Returns the wire scanner minimum speed in um/s"""
-        return self.controls_information.PVs.speed_min.get()
-
-    @property
-    def speed_floor(self):
-        """Returns the lowest allowed scan speed in um/s.
-
-        This is the higher of the motor minimum speed and the MPS speed limit.
-        """
-        return max(self.speed_min, self.mps_speed)
-
-    @property
-    def x_speed_calc(self):
-        """Returns the IOC-calculated X profile scan speed in um/s."""
-        return self.controls_information.PVs.x_speed_calc.get()
-
-    @property
-    def y_speed_calc(self):
-        """Returns the IOC-calculated Y profile scan speed in um/s."""
-        return self.controls_information.PVs.y_speed_calc.get()
-
-    @property
-    def u_speed_calc(self):
-        """Returns the IOC-calculated U profile scan speed in um/s."""
-        return self.controls_information.PVs.u_speed_calc.get()
-
-    def start_scan(self):
-        """Starts a wire scan using current parameters"""
-        self.controls_information.PVs.start_scan.put(value=1)
-
-    @property
-    def temperature(self):
-        """Returns RTD temperature"""
-        return self.controls_information.PVs.temperature.get()
-
-    @property
-    def timeout(self):
-        """Returns enabled status of device timeout"""
-        return self.controls_information.PVs.timeout.get()
-
-    @timeout.setter
-    def timeout(self, val: bool) -> None:
-        validate_boolean(val)
-        self.controls_information.PVs.timeout.put(value=val)
-
-    @property
-    def torque_enable(self):
-        """Returns the state of the motor torque enable."""
-        return self.controls_information.PVs.torque_enable.get()
-
-    @torque_enable.setter
-    def torque_enable(self, val: bool) -> None:
-        validate_boolean(val)
-        self.controls_information.PVs.torque_enable.put(value=int(val))
-
-    @property
-    def x_size(self):
-        """Returns the x wire thickness in um."""
-        return self.controls_information.PVs.x_size.get()
-
-    @property
-    def y_size(self):
-        """Returns the y wire thickness in um."""
-        return self.controls_information.PVs.y_size.get()
-
-    @property
-    def u_size(self):
-        """Returns the u wire thickness in um."""
-        return self.controls_information.PVs.u_size.get()
-
-    def use(self, profile: str, val: bool) -> None:
-        validate_profile(profile)
-        validate_boolean(val)
-        property_name = "use_" + profile.lower() + "_wire"
-        setattr(self, property_name, val)
-
-    @property
-    def use_x_wire(self):
-        """Checks if the X profile will be scanned."""
-        return self.controls_information.PVs.use_x_wire.get()
-
-    @use_x_wire.setter
-    def use_x_wire(self, val: bool) -> None:
-        validate_boolean(val)
-        self.controls_information.PVs.use_x_wire.put(value=int(val))
-
-    @property
-    def x_range(self):
-        """
-        Returns the X profile scan range.
-        """
-        return [self.x_wire_inner, self.x_wire_outer]
-
-    @property
-    def x_wire_inner(self):
-        """Returns the inner point of the X profile scan range."""
-        return self.controls_information.PVs.x_wire_inner.get()
-
-    @x_wire_inner.setter
-    def x_wire_inner(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.x_wire_inner.put(value=val)
-
-    @property
-    def x_wire_outer(self):
-        """Returns the outer point of the X profile scan range."""
-        return self.controls_information.PVs.x_wire_outer.get()
-
-    @x_wire_outer.setter
-    def x_wire_outer(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.x_wire_outer.put(value=val)
-
-    @property
-    def use_y_wire(self):
-        """Checks if the Y profile will be scanned."""
-        return self.controls_information.PVs.use_y_wire.get()
-
-    @use_y_wire.setter
-    def use_y_wire(self, val: bool) -> None:
-        validate_boolean(val)
-        self.controls_information.PVs.use_y_wire.put(value=int(val))
-
-    @property
-    def y_range(self):
-        """
-        Returns the Y profile scan range.
-        """
-        return [self.y_wire_inner, self.y_wire_outer]
-
-    @property
-    def y_wire_inner(self):
-        """Returns the inner point of the Y profile scan range."""
-        return self.controls_information.PVs.y_wire_inner.get()
-
-    @y_wire_inner.setter
-    def y_wire_inner(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.y_wire_inner.put(value=val)
-
-    @property
-    def y_wire_outer(self):
-        """Returns the outer point of the Y profile scan range."""
-        return self.controls_information.PVs.y_wire_outer.get()
-
-    @y_wire_outer.setter
-    def y_wire_outer(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.y_wire_outer.put(value=val)
-
-    @property
-    def use_u_wire(self):
-        """Checks if the U profile will be scanned."""
-        return self.controls_information.PVs.use_u_wire.get()
-
-    @use_u_wire.setter
-    def use_u_wire(self, val: bool) -> None:
-        validate_boolean(val)
-        self.controls_information.PVs.use_u_wire.put(value=int(val))
-
-    @property
-    def u_range(self):
-        """
-        Returns the U profile scan range.
-        """
-        return [self.u_wire_inner, self.u_wire_outer]
-
-    @property
-    def u_wire_inner(self):
-        """Returns the inner point of the U profile scan range."""
-        return self.controls_information.PVs.u_wire_inner.get()
-
-    @u_wire_inner.setter
-    def u_wire_inner(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.u_wire_inner.put(value=val)
-
-    @property
-    def u_wire_outer(self):
-        """Returns the outer point of the U profile scan range."""
-        return self.controls_information.PVs.u_wire_outer.get()
-
-    @u_wire_outer.setter
-    def u_wire_outer(self, val: int) -> None:
-        validate_integer(val)
-        self.controls_information.PVs.u_wire_outer.put(value=val)
-
-    @property
-    def type(self) -> str:
-        return self.metadata.type
-
-    def _set_profile_range(self, profile: str, val: list) -> None:
-        """Set both range endpoints of a profile."""
-        profile = validate_profile(profile)
-        validate_range(val)
-        pvs = self.controls_information.PVs
-        getattr(pvs, f"{profile}_wire_inner").put(value=val[0])
-        getattr(pvs, f"{profile}_wire_outer").put(value=val[1])
-
-    def range_status(self, profile: str) -> RangeStatus:
-        """Check whether a profile's scan range gives a valid wire speed.
-
-        The IOC calculates the scan speed for each profile from the range, beam
-        rate and scan pulses (WIRE{X,Y,U}SPEED_CALC). The speed is valid when
-        speed_floor < speed < speed_max.
-
-        Args:
-            profile: Profile identifier (X, Y, U)
+    def get_active_profiles(self):
+        """Profiles that the next scan will scan
 
         Returns:
-            RangeStatus with the speed state and the values it was decided from
+            list: of ``x``, ``y`` and ``u``, in that order
         """
-        profile = validate_profile(profile)
-        inner = getattr(self, f"{profile}_wire_inner")
-        outer = getattr(self, f"{profile}_wire_outer")
-        speed = getattr(self, f"{profile}_speed_calc")
-        beam_rate = self.beam_rate
-        floor = self.speed_floor
-        speed_max = self.speed_max
+        return [p for p in _PROFILES if self.get(f"use_{p}_wire")]
 
-        if inner >= outer:
-            state = SpeedState.BAD_RANGE
-        elif not beam_rate:
-            state = SpeedState.NO_BEAM
-        elif speed >= speed_max:
-            state = SpeedState.TOO_FAST
-        elif speed <= floor:
-            state = SpeedState.TOO_SLOW
-        else:
-            state = SpeedState.OK
+    def get_invalid_profiles(self):
+        """Active profiles whose scan range gives an invalid speed
 
-        return RangeStatus(
-            profile=profile,
-            state=state,
-            speed=float(speed),
-            speed_floor=float(floor),
-            speed_max=float(speed_max),
-            inner=float(inner),
-            outer=float(outer),
-            scan_pulses=int(self.scan_pulses),
-            beam_rate=float(beam_rate),
+        Returns:
+            list: `RangeStatus` of each invalid active profile
+        """
+        return [
+            s
+            for s in (self.get_range_status(p) for p in self.get_active_profiles())
+            if not s.valid
+        ]
+
+    def get_mps_speed_um(self):
+        """MPS (Machine Protection System) speed limit
+
+        Returns:
+            float: um/s (the PV is in mm/s)
+        """
+        return self.get("mps_speed") * 1000
+
+    def get_range(self, profile):
+        """Scan range of a profile
+
+        Args:
+            profile (str): x, y or u
+        Returns:
+            list: [inner, outer] in um
+        """
+        p = _profile(profile)
+        return [self.get(f"{p}_wire_inner"), self.get(f"{p}_wire_outer")]
+
+    def get_range_status(self, profile):
+        """Check whether a profile's scan range gives a valid wire speed
+
+        The IOC calculates each profile's scan speed (``{x,y,u}_speed_calc``)
+        from the range, beam rate and scan pulses. The speed is valid when
+        ``get_speed_floor_um() < speed < speed_max``.
+
+        Args:
+            profile (str): x, y or u
+        Returns:
+            RangeStatus: the speed state and the values it was decided from
+        """
+        p = _profile(profile)
+        i, o = self.get_range(p)
+        return RangeStatus.from_values(
+            profile=p,
+            speed=self.get(f"{p}_speed_calc"),
+            speed_floor=self.get_speed_floor_um(),
+            speed_max=self.get("speed_max"),
+            inner=i,
+            outer=o,
+            scan_pulses=self.get("scan_pulses"),
+            beam_rate=self.get("beam_rate"),
         )
 
-    def invalid_profiles(self) -> List[RangeStatus]:
-        """Return the range status of every active profile with an invalid speed."""
-        statuses = [self.range_status(profile) for profile in self.active_profiles()]
-        return [status for status in statuses if not status.valid]
+    def get_speed_floor_um(self):
+        """Lowest allowed scan speed: the higher of ``speed_min`` and the MPS limit
+
+        Returns:
+            float: um/s
+        """
+        return max(self.get("speed_min"), self.get_mps_speed_um())
+
+    def initialize(self):
+        """Initialize the motor"""
+        self.put("initialize", 1)
+
+    def position_buffer(self, buffer, **kwargs):
+        """Wire positions recorded in a timing buffer
+
+        Args:
+            buffer (slac_timing.Buffer): reserved buffer
+            kwargs (dict): passed to ``buffer.get``
+        Returns:
+            numpy.ndarray: positions
+        """
+        # buffer is a slac_timing.Buffer
+        return buffer.get(self.meta.cs_name + ":POSN", **kwargs)
+
+    def retract(self):
+        """Retract the wire"""
+        self.put("retract", 1)
+
+    def set_range(self, profile, inner, outer):
+        """Set a profile's scan range
+
+        Args:
+            profile (str): x, y or u
+            inner (int): um, less than outer
+            outer (int): um
+        """
+        p = _profile(profile)
+        if inner >= outer:
+            raise ValueError(f"inner={inner} must be less than outer={outer}")
+        self.put(f"{p}_wire_inner", inner)
+        self.put(f"{p}_wire_outer", outer)
+
+    def set_use(self, profile, value):
+        """Choose whether the next scan scans a profile
+
+        Args:
+            profile (str): x, y or u
+            value (bool): True to scan it
+        """
+        if not isinstance(value, bool):
+            raise ValueError(f"value={value} must be a bool")
+        self.put(f"use_{_profile(profile)}_wire", value)
+
+    def start_scan(self):
+        """Start a scan with the current parameters"""
+        self.put("start_scan", 1)
+
+    def __repr__(self):
+        return f"<Wire {self.device_name}>"
 
 
-class WireCollection(BaseModel):
-    wires: Dict[str, SerializeAsAny[Wire]]
+class WireCollection(slac_devices.BaseModel):
+    wires: Dict[str, Wire]
 
     @field_validator("wires", mode="before")
-    def validate_wires(cls, v) -> Dict[str, Wire]:
-        for name, wire in v.items():
-            if isinstance(wire, Wire):
-                continue
-            wire = dict(wire)
-            wire.update({"name": name})
-            v.update({name: wire})
-        return v
+    def validate_wires(cls, v):
+        return {n: w if isinstance(w, Wire) else Wire(n) for n, w in v.items()}
+
+
+def _profile(value):
+    v = value.lower() if isinstance(value, str) else None
+    if v not in _PROFILES:
+        raise ValueError(f"profile={value} must be x, y or u")
+    return v

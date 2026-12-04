@@ -29,7 +29,6 @@ _AREA_SUPPORTED_DEVICE_TYPES = {
 _CONSTRUCTOR_MAP = {
     "magnets": Magnet,
     "screens": Screen,
-    "wires": Wire,
     "bpms": BPM,
     "lblms": LBLM,
     "pmts": PMT,
@@ -56,6 +55,8 @@ def create_device(name):
         print(f"Unrecognized name for device={name}")
         return None
     device_type = data.pop("yaml_type")
+    if device_type == "wires":
+        return Wire(name)
     constructor = _CONSTRUCTOR_MAP[device_type]
     try:
         return constructor(**data)
@@ -125,15 +126,8 @@ def create_wire(
     if not device_data:
         return None
     if name:
-        try:
-            # this data is not available from YAML directly in this form, so we add it here.
-            device_data.update({"name": name})
-            return Wire(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
-        return WireCollection(**device_data)
+        return Wire(name)
+    return WireCollection(**device_data)
 
 
 def create_lblm(

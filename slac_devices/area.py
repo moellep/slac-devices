@@ -234,15 +234,11 @@ class Area(slac_devices.BaseModel):
         mode="before",
     )
     def validate_wires(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_wires = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="wires",
-            device_data=v,
-            device_class=Wire,
-        )
-        if not valid_wires:
+        if not v:
             return None
-        return WireCollection.model_construct(wires=valid_wires)
+        if isinstance(v, WireCollection):
+            return v
+        return WireCollection(wires=v)
 
     @field_validator(
         "bpm_collection",
