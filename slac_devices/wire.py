@@ -185,7 +185,11 @@ class Wire(slac_devices.element.Device):
         """Initialize the motor"""
         self.put("initialize", 1)
 
-    def position_buffer(self, buffer, **kwargs):
+    def retract(self):
+        """Retract the wire"""
+        self.put("retract", 1)
+
+    def scan_buffer(self, buffer, **kwargs):
         """Wire positions recorded in a timing buffer
 
         Args:
@@ -194,12 +198,7 @@ class Wire(slac_devices.element.Device):
         Returns:
             numpy.ndarray: positions
         """
-        # buffer is a slac_timing.Buffer
         return buffer.get(self.meta.cs_name + ":POSN", **kwargs)
-
-    def retract(self):
-        """Retract the wire"""
-        self.put("retract", 1)
 
     def set_range(self, profile, inner, outer):
         """Set a profile's scan range

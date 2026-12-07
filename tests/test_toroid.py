@@ -35,7 +35,7 @@ class ToroidTest(TestCase):
         self.assertEqual(t.meta.area, "DL1")
         self.assertEqual(t.accessor("tmit").channel_address, "ca://TORO:IN20:431:TMIT")
 
-    def test_tmit_buffer(self) -> None:
+    def test_scan_buffer(self) -> None:
         b = MagicMock()
-        Toroid("IM02").tmit_buffer(b, pad=True)
+        Toroid("IM02").scan_buffer(b, pad=True)
         b.get.assert_called_once_with("TORO:IN20:431:TMIT", pad=True)

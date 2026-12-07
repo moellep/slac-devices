@@ -84,9 +84,9 @@ class WireTest(TestCase):
             "ca://WSBP2:x_wire_inner",
         )
 
-    def test_position_buffer(self) -> None:
+    def test_scan_buffer(self) -> None:
         b = MagicMock()
-        self.wire.position_buffer(b, pad=True)
+        self.wire.scan_buffer(b, pad=True)
         b.get.assert_called_once_with("WSBP2:POSN", pad=True)
 
     def test_set_range(self) -> None:

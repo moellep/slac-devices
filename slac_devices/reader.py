@@ -8,11 +8,11 @@ import slac_devices.element
 from slac_devices.screen import Screen, ScreenCollection
 from slac_devices.magnet import Magnet, MagnetCollection
 from slac_devices.wire import Wire, WireCollection
-from slac_devices.lblm import LBLM, LBLMCollection
-from slac_devices.pmt import PMT, PMTCollection
-from slac_devices.bpm import BPM, BPMCollection
+from slac_devices.lblm import LBLM
+from slac_devices.pmt import PMT
+from slac_devices.bpm import BPM
 from slac_devices.tcav import TCAV, TCAVCollection
-from slac_devices.toroid import Toroid, ToroidCollection
+from slac_devices.toroid import Toroid
 from slac_devices.area import Area
 from slac_devices.beampath import Beampath
 
@@ -129,30 +129,6 @@ def create_wire(
     return WireCollection(**device_data)
 
 
-def create_lblm(
-    area: str = None, name: str = None
-) -> Union[None, LBLM, LBLMCollection]:
-    device_data = slac_db.get_device(area=area, device_type="lblms", name=name)
-    if not device_data:
-        return None
-    if name:
-        return LBLM(name)
-    return LBLMCollection(**device_data)
-
-
-def create_bpm(area: str = None, name: str = None) -> Union[None, BPM, BPMCollection]:
-    device_data = slac_db.get_device(area=area, device_type="bpms", name=name)
-    if not device_data:
-        return None
-    if not name:
-        return BPMCollection(**device_data)
-    try:
-        return BPM(name)
-    except slac_devices.element.DeviceError as e:
-        pkdlog("bpm={} error={}", name, e)
-        return None
-
-
 def create_tcav(
     area: str = None, name: str = None
 ) -> Union[None, TCAV, TCAVCollection]:
@@ -169,28 +145,6 @@ def create_tcav(
             return None
     else:
         return TCAVCollection(**device_data)
-
-
-def create_pmt(area: str = None, name: str = None) -> Union[None, PMT]:
-    device_data = slac_db.get_device(area=area, device_type="pmts", name=name)
-    if not device_data:
-        return None
-    if not name:
-        return PMTCollection(**device_data)
-    try:
-        return PMT(name)
-    except slac_devices.element.DeviceError as e:
-        pkdlog("pmt={} error={}", name, e)
-        return None
-
-
-def create_toroid(area: str = None, name: str = None) -> Union[None, Toroid]:
-    device_data = slac_db.get_device(area=area, device_type="toroids", name=name)
-    if not device_data:
-        return None
-    if name:
-        return Toroid(name)
-    return ToroidCollection(**device_data)
 
 
 def create_area(

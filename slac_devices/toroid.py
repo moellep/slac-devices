@@ -20,7 +20,7 @@ class Toroid(slac_devices.element.Device):
         meta (PKDict): slac-db metadata and accessors
     """
 
-    def tmit_buffer(self, buffer, **kwargs):
+    def scan_buffer(self, buffer, **kwargs):
         """Per-pulse TMIT recorded in a timing buffer
 
         Args:
@@ -29,7 +29,6 @@ class Toroid(slac_devices.element.Device):
         Returns:
             numpy.ndarray: TMIT values
         """
-        # buffer is a slac_timing.Buffer
         return buffer.get(self.meta.cs_name + ":TMIT", **kwargs)
 
     def __repr__(self):
