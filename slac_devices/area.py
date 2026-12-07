@@ -300,15 +300,11 @@ class Area(slac_devices.BaseModel):
         mode="before",
     )
     def validate_tcavs(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_tcavs = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="tcavs",
-            device_data=v,
-            device_class=TCAV,
-        )
-        if not valid_tcavs:
+        if not v:
             return None
-        return TCAVCollection.model_construct(tcavs=valid_tcavs)
+        if isinstance(v, TCAVCollection):
+            return v
+        return TCAVCollection(tcavs=v)
 
     @property
     def magnets(

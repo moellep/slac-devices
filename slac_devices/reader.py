@@ -11,7 +11,7 @@ from slac_devices.wire import Wire, WireCollection
 from slac_devices.lblm import LBLM
 from slac_devices.pmt import PMT
 from slac_devices.bpm import BPM
-from slac_devices.tcav import TCAV, TCAVCollection
+from slac_devices.tcav import TCAV
 from slac_devices.toroid import Toroid
 from slac_devices.area import Area
 from slac_devices.beampath import Beampath
@@ -127,24 +127,6 @@ def create_wire(
     if name:
         return Wire(name)
     return WireCollection(**device_data)
-
-
-def create_tcav(
-    area: str = None, name: str = None
-) -> Union[None, TCAV, TCAVCollection]:
-    device_data = slac_db.get_device(area=area, device_type="tcavs", name=name)
-    if not device_data:
-        return None
-    if name:
-        try:
-            # this data is not available from YAML directly in this form, so we add it here.
-            device_data.update({"name": name})
-            return TCAV(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
-        return TCAVCollection(**device_data)
 
 
 def create_area(
