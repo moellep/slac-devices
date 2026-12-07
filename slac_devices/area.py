@@ -282,15 +282,11 @@ class Area(slac_devices.BaseModel):
         mode="before",
     )
     def validate_lblms(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_lblms = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="lblms",
-            device_data=v,
-            device_class=LBLM,
-        )
-        if not valid_lblms:
+        if not v:
             return None
-        return LBLMCollection.model_construct(lblms=valid_lblms)
+        if isinstance(v, LBLMCollection):
+            return v
+        return LBLMCollection(lblms=v)
 
     @field_validator(
         "pmt_collection",

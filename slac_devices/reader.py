@@ -136,15 +136,8 @@ def create_lblm(
     if not device_data:
         return None
     if name:
-        try:
-            # this data is not available from YAML directly in this form, so we add it here.
-            device_data.update({"name": name})
-            return LBLM(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
-        return LBLMCollection(**device_data)
+        return LBLM(name)
+    return LBLMCollection(**device_data)
 
 
 def create_bpm(area: str = None, name: str = None) -> Union[None, BPM, BPMCollection]:
