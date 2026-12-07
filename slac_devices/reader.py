@@ -7,7 +7,7 @@ import slac_db.db_to_yaml
 import slac_devices.element
 from slac_devices.screen import Screen, ScreenCollection
 from slac_devices.magnet import Magnet, MagnetCollection
-from slac_devices.wire import Wire, WireCollection
+from slac_devices.wire import Wire
 from slac_devices.lblm import LBLM
 from slac_devices.pmt import PMT
 from slac_devices.bpm import BPM
@@ -116,17 +116,6 @@ def create_screen(
             return None
     else:
         return ScreenCollection(**device_data)
-
-
-def create_wire(
-    area: str = None, name: str = None
-) -> Union[None, Wire, WireCollection]:
-    device_data = slac_db.get_device(area=area, device_type="wires", name=name)
-    if not device_data:
-        return None
-    if name:
-        return Wire(name)
-    return WireCollection(**device_data)
 
 
 def create_area(
