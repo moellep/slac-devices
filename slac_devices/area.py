@@ -297,15 +297,11 @@ class Area(slac_devices.BaseModel):
         mode="before",
     )
     def validate_pmts(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_pmts = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="pmts",
-            device_data=v,
-            device_class=PMT,
-        )
-        if not valid_pmts:
+        if not v:
             return None
-        return PMTCollection.model_construct(pmts=valid_pmts)
+        if not isinstance(v, PMTCollection):
+            v = PMTCollection(pmts=v)
+        return v if v.pmts else None
 
     @field_validator(
         "tcav_collection",

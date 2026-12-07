@@ -1,5 +1,6 @@
 from typing import Union, Optional
 from pydantic import ValidationError
+from pykern.pkdebug import pkdc, pkdlog, pkdp
 import pykern.sql_db
 import slac_db
 import slac_db.db_to_yaml
@@ -46,24 +47,24 @@ def create_device(name):
         name (str): MAD device name.
 
     Returns:
-        Device model (e.g. Magnet, BPM, Wire), or None if the name is not
-        in slac_db or the device fails validation.
+        Device model (e.g. Magnet, BPM, Wire).
+
+    Raises:
+        slac_devices.element.DeviceError: name is not in slac_db, its type is
+            not supported, or its slac_db record is unusable (e.g. PMT755 has
+            no qdcraw accessor).
+        pydantic.ValidationError: device fails validation.
     """
     try:
-        data = slac_db.db_to_yaml.get_device(name)
-    except pykern.sql_db.NoRows:
-        data = None
-    if data is None:
-        print(f"Unrecognized name for device={name}")
-        return None
-    constructor = _CONSTRUCTOR_MAP[data.pop("yaml_type")]
-    if issubclass(constructor, slac_devices.element.Device):
-        return constructor(name)
-    try:
-        return constructor(**data)
-    except ValidationError as field_error:
-        print(field_error)
-        return None
+        d = slac_db.db_to_yaml.get_device(name)
+    except pykern.sql_db.NoRows as e:
+        raise slac_devices.element.DeviceError(f"unknown device={name}") from e
+    c = d and _CONSTRUCTOR_MAP.get(d.pop("yaml_type"))
+    if c is None:
+        raise slac_devices.element.DeviceError(f"unsupported type for device={name}")
+    if issubclass(c, slac_devices.element.Device):
+        return c(name)
+    return c(**d)
 
 
 def create_many_devices(names):
@@ -73,15 +74,12 @@ def create_many_devices(names):
         names (Iterable[str]): MAD device names. Duplicates are ignored.
 
     Returns:
-        dict: {name: device} in input order. Names not found in slac_db,
-        or whose device fails validation, are omitted.
+        dict: {name: device} in input order.
+
+    Raises:
+        see `create_device`
     """
-    devices = {}
-    for name in dict.fromkeys(names):
-        device = create_device(name)
-        if device is not None:
-            devices[name] = device
-    return devices
+    return {n: create_device(n) for n in dict.fromkeys(names)}
 
 
 def create_magnet(
@@ -187,15 +185,13 @@ def create_pmt(area: str = None, name: str = None) -> Union[None, PMT]:
     device_data = slac_db.get_device(area=area, device_type="pmts", name=name)
     if not device_data:
         return None
-    if name:
-        try:
-            device_data.update({"name": name})
-            return PMT(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
+    if not name:
         return PMTCollection(**device_data)
+    try:
+        return PMT(name)
+    except slac_devices.element.DeviceError as e:
+        pkdlog("pmt={} error={}", name, e)
+        return None
 
 
 def create_toroid(area: str = None, name: str = None) -> Union[None, Toroid]:

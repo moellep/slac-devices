@@ -1,70 +1,59 @@
-from pydantic import (
-    BaseModel,
-    SerializeAsAny,
-    field_validator,
-)
-from typing import (
-    Dict,
-    Optional,
-)
-from slac_devices.device import (
-    Device,
-    ControlInformation,
-    Metadata,
-    PVSet,
-)
-from slac_devices.pv import PV
+"""Photomultiplier tubes (wire scan detectors), looked up by name in slac-db
 
-EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
+Read the current value with ``pmt.get("qdcraw")``.
+
+:copyright: Copyright (c) 2026 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
+"""
+
+from pydantic import field_validator
+from pykern.pkdebug import pkdc, pkdlog, pkdp
+from typing import Dict
+import slac_devices
+import slac_devices.element
 
 
-class PMTPVSet(PVSet):
-    qdcraw: PV
+class PMT(slac_devices.element.Device):
+    """PMT
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    Attributes:
+        device_name (str): MAD name, e.g. ``PMT756``
+        meta (PKDict): slac-db metadata and accessors
+    """
 
+    def __init__(self, device_name):
+        super().__init__(device_name)
+        if not self.has_accessor("qdcraw"):
+            raise slac_devices.element.DeviceError(
+                f"no qdcraw accessor for device={device_name}"
+            )
 
-class PMTControlInformation(ControlInformation):
-    PVs: SerializeAsAny[PMTPVSet]
-    _ctrl_options: SerializeAsAny[Optional[Dict[str, int]]] = dict()
+    def scan_buffer(self, buffer, **kwargs):
+        """Per-pulse QDCRAW recorded in a timing buffer
 
-    def __init__(self, *args, **kwargs):
-        super(PMTControlInformation, self).__init__(*args, **kwargs)
+        Args:
+            buffer (slac_timing.Buffer): reserved buffer
+            kwargs (dict): passed to ``buffer.get``
+        Returns:
+            numpy.ndarray: QDCRAW values
+        """
+        return buffer.get(self.meta.accessor.qdcraw.cs_address, **kwargs)
 
-
-class PMTMetadata(Metadata):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-
-class PMT(Device):
-    controls_information: SerializeAsAny[PMTControlInformation]
-    metadata: SerializeAsAny[PMTMetadata]
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-    def qdcraw_buffer(self, buffer, **kwargs):
-        """Retrieve QDCRAW signal data from timing buffer"""
-        # buffer is a slac_timing.Buffer
-        return buffer.get(f"{self.controls_information.control_name}:QDCRAW", **kwargs)
-
-    @property
-    def qdcraw(self):
-        """Get QDCRAW value"""
-        return self.controls_information.PVs.qdcraw.get()
+    def __repr__(self):
+        return f"<PMT {self.device_name}>"
 
 
-class PMTCollection(BaseModel):
-    pmts: Dict[str, SerializeAsAny[PMT]]
+class PMTCollection(slac_devices.BaseModel):
+    pmts: Dict[str, PMT]
 
     @field_validator("pmts", mode="before")
-    def validate_pmts(cls, v) -> Dict[str, PMT]:
-        for name, pmt in v.items():
-            if isinstance(pmt, PMT):
-                continue
-            pmt = dict(pmt)
-            pmt.update({"name": name})
-            v.update({name: pmt})
-        return v
+    def validate_pmts(cls, v):
+        rv = {}
+        for n, p in v.items():
+            if not isinstance(p, PMT):
+                try:
+                    p = PMT(n)
+                except slac_devices.element.DeviceError as e:
+                    pkdlog("skipping pmt={} error={}", n, e)
+                    continue
+            rv[n] = p
+        return rv

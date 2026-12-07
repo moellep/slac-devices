@@ -6,6 +6,7 @@ from slac_devices.reader import (
 )
 from slac_devices.magnet import Magnet, MagnetCollection
 from slac_devices.area import Area
+from slac_devices.element import DeviceError
 import unittest
 from unittest.mock import patch, MagicMock
 import os
@@ -193,14 +194,14 @@ class TestCreateManyDevices(unittest.TestCase):
         self.assertIsInstance(result["SOL1B"], Magnet)
         self.assertIsInstance(result["BPMDG001"], BPM)
 
-    def test_unknown_names_are_omitted(self):
-        result = create_many_devices(["BAD-DEVICE-NAME", "SOL1B"])
-        self.assertEqual(list(result), ["SOL1B"])
+    def test_unknown_name_raises(self):
+        with self.assertRaises(DeviceError):
+            create_many_devices(["SOL1B", "BAD-DEVICE-NAME"])
 
-    def test_devices_failing_validation_are_omitted(self):
+    def test_unusable_device_raises(self):
         # PMT755 has no qdcraw PV in slac_db.
-        result = create_many_devices(["PMT755", "SOL1B"])
-        self.assertEqual(list(result), ["SOL1B"])
+        with self.assertRaises(DeviceError):
+            create_many_devices(["PMT755", "SOL1B"])
 
     def test_duplicates_created_once(self):
         with patch(
@@ -215,5 +216,6 @@ class TestCreateManyDevices(unittest.TestCase):
 
 
 class TestCreateDevice(unittest.TestCase):
-    def test_unknown_name_returns_none(self):
-        self.assertIsNone(create_device("BAD-DEVICE-NAME"))
+    def test_unknown_name_raises(self):
+        with self.assertRaisesRegex(DeviceError, "BAD-DEVICE-NAME"):
+            create_device("BAD-DEVICE-NAME")
