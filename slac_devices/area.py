@@ -29,6 +29,7 @@ from slac_devices.lblm import (
     LBLMCollection,
 )
 from slac_devices.pmt import PMT, PMTCollection
+from slac_devices.toroid import Toroid, ToroidCollection
 from slac_devices.tcav import TCAV, TCAVCollection
 
 from pydantic import SerializeAsAny, Field, field_validator
@@ -150,6 +151,15 @@ class Area(slac_devices.BaseModel):
         alias="tcavs",
         default=None,
     )
+    toroid_collection: Optional[
+        Union[
+            SerializeAsAny[ToroidCollection],
+            None,
+        ]
+    ] = Field(
+        alias="toroids",
+        default=None,
+    )
 
     def __init__(
         self,
@@ -172,6 +182,7 @@ class Area(slac_devices.BaseModel):
             "lblms": (self.lblm_collection, "lblms"),
             "pmts": (self.pmt_collection, "pmts"),
             "tcavs": (self.tcav_collection, "tcavs"),
+            "toroids": (self.toroid_collection, "toroids"),
         }
 
         counts = {}
@@ -228,6 +239,17 @@ class Area(slac_devices.BaseModel):
         if not valid_screens:
             return None
         return ScreenCollection.model_construct(devices=valid_screens)
+
+    @field_validator(
+        "toroid_collection",
+        mode="before",
+    )
+    def validate_toroids(cls, v: Dict[str, Any], info: ValidationInfo):
+        if not v:
+            return None
+        if isinstance(v, ToroidCollection):
+            return v
+        return ToroidCollection(toroids=v)
 
     @field_validator(
         "wire_collection",
@@ -417,6 +439,23 @@ class Area(slac_devices.BaseModel):
             return self.tcav_collection.tcavs
         else:
             print("Area does not contain tcavs.")
+            return None
+
+    @property
+    def toroids(
+        self,
+    ) -> Union[
+        Dict[str, Toroid],
+        None,
+    ]:
+        """
+        A Dict[str, Toroid] for this area, where the dict keys are toroid names.
+        If no toroids exist for this area, this property is None.
+        """
+        if self.toroid_collection:
+            return self.toroid_collection.toroids
+        else:
+            print("Area does not contain toroids.")
             return None
 
     def does_magnet_exist(

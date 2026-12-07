@@ -17,6 +17,7 @@ from slac_devices.wire import Wire
 from slac_devices.bpm import BPM
 from slac_devices.lblm import LBLM
 from slac_devices.pmt import PMT
+from slac_devices.toroid import Toroid
 from slac_devices.tcav import TCAV
 
 from pydantic import (
@@ -93,6 +94,7 @@ class Beampath(slac_devices.BaseModel):
             "lblms": 0,
             "pmts": 0,
             "tcavs": 0,
+            "toroids": 0,
         }
 
         if not self.areas:
@@ -144,6 +146,7 @@ class Beampath(slac_devices.BaseModel):
             ("lblm_collection", "lblms"),
             ("pmt_collection", "pmts"),
             ("tcav_collection", "tcavs"),
+            ("toroid_collection", "toroids"),
         ]
 
         for area_name, area in self.areas.items():
@@ -211,6 +214,15 @@ class Beampath(slac_devices.BaseModel):
                     pmts.update(area.pmts or {})
         return pmts
 
+    def get_all_toroids(self) -> Dict[str, Toroid]:
+        """Get all toroids across all areas, keyed by device name."""
+        toroids = {}
+        if self.areas:
+            for area in self.areas.values():
+                if area.toroid_collection:
+                    toroids.update(area.toroids or {})
+        return toroids
+
     def get_all_tcavs(self) -> Dict[str, TCAV]:
         """Get all TCAVs across all areas, keyed by device name."""
         tcavs = {}
@@ -232,6 +244,7 @@ class Beampath(slac_devices.BaseModel):
         all_devices.update(self.get_all_lblms())
         all_devices.update(self.get_all_pmts())
         all_devices.update(self.get_all_tcavs())
+        all_devices.update(self.get_all_toroids())
         return all_devices
 
     @property
@@ -268,6 +281,11 @@ class Beampath(slac_devices.BaseModel):
     def tcavs(self) -> Dict[str, TCAV]:
         """Get all TCAVs across all areas, keyed by device name."""
         return self.get_all_tcavs()
+
+    @property
+    def toroids(self) -> Dict[str, Toroid]:
+        """Get all toroids across all areas, keyed by device name."""
+        return self.get_all_toroids()
 
     @property
     def devices(

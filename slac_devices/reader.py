@@ -3,6 +3,7 @@ from pydantic import ValidationError
 import pykern.sql_db
 import slac_db
 import slac_db.db_to_yaml
+import slac_devices.element
 from slac_devices.screen import Screen, ScreenCollection
 from slac_devices.magnet import Magnet, MagnetCollection
 from slac_devices.wire import Wire, WireCollection
@@ -33,6 +34,7 @@ _CONSTRUCTOR_MAP = {
     "lblms": LBLM,
     "pmts": PMT,
     "tcavs": TCAV,
+    "wires": Wire,
     "toroids": Toroid,
 }
 
@@ -54,10 +56,9 @@ def create_device(name):
     if data is None:
         print(f"Unrecognized name for device={name}")
         return None
-    device_type = data.pop("yaml_type")
-    if device_type == "wires":
-        return Wire(name)
-    constructor = _CONSTRUCTOR_MAP[device_type]
+    constructor = _CONSTRUCTOR_MAP[data.pop("yaml_type")]
+    if issubclass(constructor, slac_devices.element.Device):
+        return constructor(name)
     try:
         return constructor(**data)
     except ValidationError as field_error:
@@ -202,14 +203,8 @@ def create_toroid(area: str = None, name: str = None) -> Union[None, Toroid]:
     if not device_data:
         return None
     if name:
-        try:
-            device_data.update({"name": name})
-            return Toroid(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
-        return ToroidCollection(**device_data)
+        return Toroid(name)
+    return ToroidCollection(**device_data)
 
 
 def create_area(
