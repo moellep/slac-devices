@@ -47,9 +47,15 @@ class Device:
         meta (slac_db.device_db.DeviceMeta): information about device
     """
 
+    #: accessors slac-db must have for the device to be usable
+    REQUIRED_ACCESSORS = ()
+
     def __init__(self, device_name):
         self.device_name = device_name
         self.meta = slac_db.device.build_device(device_name)
+        m = [a for a in self.REQUIRED_ACCESSORS if a not in self.meta.accessor]
+        if m:
+            raise DeviceError(f"missing accessors={m} for device={device_name}")
         self._destroyed = False
         self._accessor = PKDict()
         self.connected = False

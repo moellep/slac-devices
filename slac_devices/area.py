@@ -267,15 +267,11 @@ class Area(slac_devices.BaseModel):
         mode="before",
     )
     def validate_bpms(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_bpms = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="bpms",
-            device_data=v,
-            device_class=BPM,
-        )
-        if not valid_bpms:
+        if not v:
             return None
-        return BPMCollection.model_construct(bpms=valid_bpms)
+        if not isinstance(v, BPMCollection):
+            v = BPMCollection(bpms=v)
+        return v if v.bpms else None
 
     @field_validator(
         "lblm_collection",

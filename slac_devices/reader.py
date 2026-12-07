@@ -144,16 +144,13 @@ def create_bpm(area: str = None, name: str = None) -> Union[None, BPM, BPMCollec
     device_data = slac_db.get_device(area=area, device_type="bpms", name=name)
     if not device_data:
         return None
-    if name:
-        try:
-            # this data is not available from YAML directly in this form, so we add it here.
-            device_data.update({"name": name})
-            return BPM(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
+    if not name:
         return BPMCollection(**device_data)
+    try:
+        return BPM(name)
+    except slac_devices.element.DeviceError as e:
+        pkdlog("bpm={} error={}", name, e)
+        return None
 
 
 def create_tcav(

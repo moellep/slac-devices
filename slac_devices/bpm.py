@@ -1,132 +1,67 @@
-from pydantic import (
-    BaseModel,
-    SerializeAsAny,
-    field_validator,
-)
-from typing import (
-    Dict,
-    List,
-    Optional,
-    Union,
-)
-from slac_devices.device import (
-    Device,
-    ControlInformation,
-    Metadata,
-    PVSet,
-)
-from slac_devices.pv import PV
+"""Beam position monitors, looked up by name in slac-db
 
-EPICS_ERROR_MESSAGE = "Unable to connect to EPICS."
+Read the current values with ``bpm.get("x")``, ``get("y")`` and
+``get("tmit")``.
+
+:copyright: Copyright (c) 2026 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
+"""
+
+from pydantic import field_validator
+from pykern.pkdebug import pkdc, pkdlog, pkdp
+from typing import Dict
+import slac_devices
+import slac_devices.element
 
 
-class BPMPVSet(PVSet):
-    x: PV
-    y: PV
-    tmit: PV
+class BPM(slac_devices.element.Device):
+    """BPM
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    Attributes:
+        device_name (str): MAD name, e.g. ``BPMDG001``
+        meta (PKDict): slac-db metadata and accessors
+    """
 
+    REQUIRED_ACCESSORS = ("tmit", "x", "y")
 
-# TODO
-class BPMControlInformation(ControlInformation):
-    PVs: SerializeAsAny[BPMPVSet]
-    _ctrl_options: SerializeAsAny[Optional[Dict[str, int]]] = dict()
-
-    def __init__(self, *args, **kwargs):
-        super(BPMControlInformation, self).__init__(*args, **kwargs)
-
-
-# TODO
-class BPMMetadata(Metadata):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-
-class BPM(Device):
-    controls_information: SerializeAsAny[BPMControlInformation]
-    metadata: SerializeAsAny[BPMMetadata]
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-    @property
-    def x(self):
-        """Get TMIT value"""
-        return self.controls_information.PVs.x.get()
-
-    def x_buffer(self, buffer, **kwargs):
-        """Retrieve X signal data from timing buffer"""
-        # buffer is a slac_timing.Buffer
-        return buffer.get(f"{self.controls_information.control_name}:X", **kwargs)
-
-    @property
-    def y(self):
-        """Get TMIT value"""
-        return self.controls_information.PVs.y.get()
-
-    def y_buffer(self, buffer, **kwargs):
-        """Retrieve Y signal data from timing buffer"""
-        # buffer is a slac_timing.Buffer
-        return buffer.get(f"{self.controls_information.control_name}:Y", **kwargs)
-
-    @property
-    def tmit(self):
-        """Get TMIT value"""
-        return self.controls_information.PVs.tmit.get()
-
-    def tmit_buffer(self, buffer, **kwargs):
-        """Retrieve TMIT signal data from timing buffer"""
-        # buffer is a slac_timing.Buffer
-        return buffer.get(f"{self.controls_information.control_name}:TMIT", **kwargs)
-
-
-class BPMCollection(BaseModel):
-    bpms: Dict[str, SerializeAsAny[BPM]]
-
-    @field_validator("bpms", mode="before")
-    def validate_bpms(cls, v) -> Dict[str, BPM]:
-        for name, bpm in v.items():
-            if isinstance(bpm, BPM):
-                continue
-            bpm = dict(bpm)
-            bpm.update({"name": name})
-            v.update({name: bpm})
-        return v
-
-    def get_buffer_data(
-        self, buffer, suffix: str = "TMIT", **kwargs
-    ) -> Dict[str, Optional[list]]:
-        """Retrieve buffer data for all BPMs in the collection.
+    def buffer_data(self, buffer, accessor_name, **kwargs):
+        """Per-pulse values of one accessor recorded in a timing buffer
 
         Args:
-            buffer: An edef EventDefinition or BSABuffer object.
-            suffix: PV suffix to read (e.g. "TMIT", "X", "Y").
-            **kwargs: Passed to buffer.get() (e.g. pad, retries).
-
+            buffer (slac_timing.Buffer): reserved buffer
+            accessor_name (str): ``tmit``, ``x`` or ``y``
+            kwargs (dict): passed to ``buffer.get``
         Returns:
-            Dict mapping BPM name to data array, or None for unreachable BPMs.
+            numpy.ndarray: values
         """
+        return buffer.get(self.meta.accessor[accessor_name].cs_address, **kwargs)
 
-        def _yield_buffer_data():
-            for name, bpm in self.bpms.items():
-                address = f"{bpm.controls_information.control_name}:{suffix}"
+    def scan_buffer(self, buffer, **kwargs):
+        """Per-pulse X and Y recorded in a timing buffer
+
+        Args:
+            buffer (slac_timing.Buffer): reserved buffer
+            kwargs (dict): passed to ``buffer.get``
+        Returns:
+            dict: ``x`` and ``y`` values
+        """
+        return {a: self.buffer_data(buffer, a, **kwargs) for a in ("x", "y")}
+
+    def __repr__(self):
+        return f"<BPM {self.device_name}>"
+
+
+class BPMCollection(slac_devices.BaseModel):
+    bpms: Dict[str, BPM]
+
+    @field_validator("bpms", mode="before")
+    def validate_bpms(cls, v):
+        rv = {}
+        for n, b in v.items():
+            if not isinstance(b, BPM):
                 try:
-                    data = buffer.get(address, **kwargs)
-                except (TypeError, BufferError):
-                    data = None
-                yield name, data
-
-        return dict(_yield_buffer_data())
-
-    def _make_bpm_names_list_from_args(
-        self, args: Union[str, List[str], None]
-    ) -> List[str]:
-        bpm_names = args
-        if bpm_names:
-            if isinstance(bpm_names, str):
-                bpm_names = [args]
-        else:
-            bpm_names = list(self.bpms.keys())
-        return bpm_names
+                    b = BPM(n)
+                except slac_devices.element.DeviceError as e:
+                    pkdlog("skipping bpm={} error={}", n, e)
+                    continue
+            rv[n] = b
+        return rv

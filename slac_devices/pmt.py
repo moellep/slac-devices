@@ -20,12 +20,7 @@ class PMT(slac_devices.element.Device):
         meta (PKDict): slac-db metadata and accessors
     """
 
-    def __init__(self, device_name):
-        super().__init__(device_name)
-        if not self.has_accessor("qdcraw"):
-            raise slac_devices.element.DeviceError(
-                f"no qdcraw accessor for device={device_name}"
-            )
+    REQUIRED_ACCESSORS = ("qdcraw",)
 
     def scan_buffer(self, buffer, **kwargs):
         """Per-pulse QDCRAW recorded in a timing buffer
