@@ -1,377 +1,218 @@
+"""Profile monitor screens (cameras), looked up by name in slac-db
+
+Read and write plain values with ``screen.get(name)`` /
+``screen.put(name, value)``, e.g. ``get("resolution")`` (um per pixel),
+``get("target_status")``; an enum's choices are
+``screen.accessor(name).choices``.
+
+:copyright: Copyright (c) 2026 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
+"""
+
+from pydantic import field_validator
+from pykern.pkcollections import PKDict
+from pykern.pkdebug import pkdc, pkdlog, pkdp
+from typing import Dict
 import datetime
-import os
-from typing import (
-    Any,
-    Dict,
-    Optional,
-)
-from threading import Thread
-
-from slac_devices.device import (
-    Device,
-    ControlInformation,
-    DeviceCollection,
-    Metadata,
-    PVSet,
-)
-
-from slac_devices.pv import PV
 import h5py
-from pydantic import Field, SerializeAsAny, PositiveFloat
-import numpy as np
+import numpy
+import os
+import queue
+import slac_devices
+import slac_devices.element
+import threading
 
 
-class ScreenPVSet(PVSet):
+class Screen(slac_devices.element.Device):
+    """Screen
+
+    Attributes:
+        device_name (str): MAD name, e.g. ``OTR2``
+        hdf_save_location (str): directory for `save_images` files
+        is_saving_images (bool): True while `save_images` runs
+        last_save_filepath (str): file written by the last `save_images`
+        meta (PKDict): slac-db metadata and accessors
     """
-    The PV interface for screens is not uniform.
-    We list the potential PVs below and only
-    use the ones that are set to be PV-typed after
-    initialisation.
-    """
 
-    image: PV
-    n_col: PV
-    n_row: PV
-    n_bits: PV
-    resolution: PV
-    sys_type: PV
-    targets_status: Optional[PV] = None
-    filter_1_status: Optional[PV] = None
-    filter_1_control: Optional[PV] = None
-    filter_2_status: Optional[PV] = None
-    filter_2_control: Optional[PV] = None
-    lamp_power: Optional[PV] = None
-    target_control: Optional[PV] = None
-    target_status: Optional[PV] = None
-    ref_rate_vme: Optional[PV] = None
-    ref_rate: Optional[PV] = None
-    orient_x: Optional[PV] = None
-    orient_y: Optional[PV] = None
+    REQUIRED_ACCESSORS = ("image", "n_col", "n_row", "resolution")
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, device_name):
+        super().__init__(device_name)
+        self.hdf_save_location = "."
+        self.is_saving_images = False
+        self.last_save_filepath = ""
 
+    def get_image(self):
+        """Current image, flipped to the screen's orientation
 
-class ScreenControlInformation(ControlInformation):
-    PVs: SerializeAsAny[ScreenPVSet]
-    pv_cache: Optional[dict] = None
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-
-class Screen(Device):
-    controls_information: SerializeAsAny[ScreenControlInformation]
-    metadata: SerializeAsAny[Metadata]
-    new_orientation: Optional[bool] = False
-    timeout: Optional[PositiveFloat] = 1.0
-    _saving_images: Optional[bool] = False
-    _root_hdf5_location: Optional[str] = "."
-    _last_save_filepath: Optional[str] = ""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-    def flip_image(self, image):
-        if self.orient_x == "Negative":
-            image = np.flip(image, 0)
-        if self.orient_y == "Negative":
-            image = np.flip(image, 1)
-        return image
-
-    @property
-    def image(self) -> np.ndarray:
+        Returns:
+            numpy.ndarray: shape ``(n_col, n_row)``, as the old ``Screen.image``
         """
-        The current image from EPICS
-        reshaped to the dimensions of
-        the camera associated with this screen
+        return self._image(self.get("image"), self._orientation())
+
+    def get_refresh_rate(self):
+        """Camera frame rate, from the accessor for its system type
+
+        Returns:
+            int: frames per second
         """
-        img = self.controls_information.PVs.image.get(
-            as_numpy=True, timeout=self.timeout
-        ).reshape(self.n_columns, self.n_rows)
-        img = self.flip_image(img)
-        return img
-
-    @property
-    def image_timeout(self):
-        return self.timeout
-
-    @image_timeout.setter
-    def image_timeout(self, timeout):
-        self.timeout = timeout
-
-    @property
-    def image_timestamp(self):
-        """Get last timestamp for last PV activity"""
-        return self.controls_information.PVs.image.timestamp
-
-    @property
-    def target(self):
-        return self.controls_information.PVs.target_status.get(as_string=True)
-
-    @target.setter
-    def target(self, val: str):
-        return self.controls_information.PVs.target_control.put(val)
-
-    @property
-    def target_states(self):
-        return self.controls_information.PVs.target_control.enum_strs
-
-    @property
-    def orient_x(self):
-        i = self.controls_information
-        pv_cache = getattr(i, "pv_cache", None)
-        if pv_cache is not None and not self.new_orientation:
-            if "orient_x" in pv_cache:
-                return pv_cache["orient_x"]
-        if (pv := getattr(i.PVs, "orient_x", None)) is not None:
-            return pv.get(as_string=True)
-        return None
-
-    @property
-    def orient_y(self):
-        i = self.controls_information
-        pv_cache = getattr(i, "pv_cache", None)
-        if pv_cache is not None and not self.new_orientation:
-            if "orient_y" in pv_cache:
-                return pv_cache["orient_y"]
-        if (pv := getattr(i.PVs, "orient_y", None)) is not None:
-            return pv.get(as_string=True)
-        return None
-
-    @property
-    def hdf_save_location(self) -> str:
-        """The location where any HDF5 file for images is saved for this screen"""
-        return self._root_hdf5_location
-
-    @hdf_save_location.setter
-    def hdf_save_location(self, path: str):
-        """Set the save location of any HDF5 files for images of this screen"""
-        if not os.path.isdir(path):
-            raise AttributeError(
-                f"Could not set {self.name} HDF5 save location. Please provide an existing directory."
-            )
-        self._root_hdf5_location = path
-
-    @property
-    def refresh_rate(self):
-        sys_type = self.controls_information.PVs.sys_type.get()
-        if str(sys_type) == "VME":
-            return self.controls_information.PVs.ref_rate_vme.get()
-        elif str(sys_type) == "LinuxRT":
-            return self.controls_information.PVs.ref_rate.get()
-        else:
-            raise ValueError("Camera refresh rate not found")
-
-    @property
-    def is_saving_images(self):
-        return self._saving_images
-
-    @property
-    def n_columns(self):
-        """The number of columns in the screen image"""
-        return self.controls_information.PVs.n_col.get()
-
-    @property
-    def n_rows(self):
-        """The number of rows in the screen image"""
-        return self.controls_information.PVs.n_row.get()
-
-    @property
-    def n_bits(self):
-        """The number of bits to represent each pixel in the image"""
-        return self.controls_information.PVs.n_bits.get()
-
-    @property
-    def resolution(self):
-        """The conversion factor of pixels to mm"""
-        return self.controls_information.PVs.resolution.get()
-
-    @property
-    def last_save_filepath(self):
-        """Location and filename for the last file saved by this screen (set in save_images())"""
-        return self._last_save_filepath
-
-    def filter_in(self, filter_n: int = 1):
-        pvs = self.controls_information.PVs
-        if flt := getattr(pvs, "filter_%s_control", None):
-            flt.put("IN")
-
-    def filter_out(self, filter_n: int = 1):
-        pvs = self.controls_information.PVs
-        if flt := getattr(pvs, "filter_%s_control", None):
-            flt.put("OUT")
-
-    def get_filter_status(self, filter_n: int = 1):
-        pvs = self.controls_information.PVs
-        if flt := getattr(pvs, "filter_%s_status", None):
-            return flt.get()
-
-    def lamp_on(self):
-        pvs = self.controls_information.PVs
-        if lamp := getattr(pvs, "lamp_power", None):
-            return lamp.put("On")
-
-    def lamp_off(self):
-        pvs = self.controls_information.PVs
-        if lamp := getattr(pvs, "lamp_power", None):
-            return lamp.put("Off")
-
-    @property
-    def lamp_states(self):
-        pvs = self.controls_information.PVs
-        if lamp := getattr(pvs, "lamp_power", None):
-            return lamp.enum_strs
-
-    def _inserted_check():
-        """Check if the screen is inserted"""
-        return NotImplementedError
-
-    def _generate_new_filename(self, extension: Optional[str] = ".h5") -> str:
-        """
-        Make a new filename for the HDF5 image file
-        Should be of the form: <save-location>/<timestamp>_<screen_name>.h5
-        """
-        stamp = datetime.datetime.now().isoformat()
-        stamp_str = stamp.replace(".", "_").replace("-", "_").replace(":", "_")
-        filename = stamp_str + "_" + self.name + extension
-        path = str(os.path.join(self._root_hdf5_location, filename))
-        return path
+        t = self._choice("sys_type")
+        if t == "VME":
+            return self.get("ref_rate_vme")
+        if t == "LinuxRT":
+            return self.get("ref_rate")
+        raise ValueError(f"unknown sys_type={t} {self}")
 
     def save_images(
         self,
-        num_to_capture: int = 1,
-        extra_metadata: Optional[Dict[str, Any]] = None,
+        num_to_capture=1,
+        extra_metadata=None,
         threaded=True,
-        timeout_in_seconds: int = 10,
+        timeout_in_seconds=10,
     ):
-        """
-        Collect and saves images to HDF5.
-        Option for threading which spawns a child process
-        in a way that dependant GUIs/Code do not hang.
-        The extra_metadata dictionary will be attached
-        to the metadata for each image in HDF5 .
+        """Capture new images and write them to an HDF5 file
 
+        The file is ``<hdf_save_location>/<timestamp>_<device_name>.h5``,
+        one dataset per image, with the screen's metadata and
+        ``extra_metadata`` as attributes of each.
+
+        Args:
+            num_to_capture (int): images to capture [1]
+            extra_metadata (dict): more attributes; a key that is also a
+                metadata key is written as ``user_<key>`` [None]
+            threaded (bool): capture in a thread so GUIs don't block [True]
+            timeout_in_seconds (float): stop, and save what was captured,
+                if no new image arrives within this time [10]
         """
+        self.is_saving_images = True
+        a = (num_to_capture, extra_metadata, timeout_in_seconds)
         if threaded:
-            work = Thread(
-                target=self._take_images,
-                args=[
-                    num_to_capture,
-                    extra_metadata,
-                    timeout_in_seconds,
-                ],
-            )
-            # normally we join after start, but that blocked the pyqt main thread
-            # so we do not join here. If it breaks, look here first..
-            work.start()
+            # not joined: joining blocked the pyqt main thread
+            threading.Thread(target=self._take_images, args=a).start()
         else:
-            self._take_images(
-                num_collect=num_to_capture,
-                extra_metadata=extra_metadata,
-                timeout=timeout_in_seconds,
-            )
+            self._take_images(*a)
 
-    def _take_images(
-        self,
-        num_collect: int = 1,
-        extra_metadata: Optional[Dict[str, Any]] = None,
-        timeout: Optional[int] = 10,
-    ):
-        """
-        Performs the work for collecting images and saving to HDF5 file.
-        This procedure will collect all images and then save them all to file.
+    def set_hdf_save_location(self, path):
+        """Set the directory for `save_images` files
 
-        If, for any image, we cannot collect within the time provided as timeout,
-        we will stop collecting and save out what was collected before the failure.
+        Args:
+            path (str): existing directory
         """
-        self._saving_images = True
-        filename = self._generate_new_filename()
-        captures = []
-        last_updated_at = self.image_timestamp
-        acquisition_start = datetime.datetime.now()
-        while len(captures) != num_collect:
-            if datetime.datetime.now() - acquisition_start > datetime.timedelta(
-                seconds=timeout
-            ):
-                print(
-                    "Could not save capture ",
-                    len(captures) + 1,
-                    " out of ",
-                    num_collect,
-                    " due to timeout. Exiting image collection for ",
-                    self.name,
-                    ". Saving out to HDF5 will happen now.",
-                )
-                break
-            if self.image_timestamp != last_updated_at:
-                capture = self.image
-                last_updated_at = self.image_timestamp
-                captures.append(capture)
-                acquisition_start = datetime.datetime.now()
-        self._write_image_to_hdf5(
-            images=captures,
-            filename=filename,
-            extra_metadata=extra_metadata,
+        if not os.path.isdir(path):
+            raise ValueError(f"not a directory path={path} {self}")
+        self.hdf_save_location = path
+
+    def __repr__(self):
+        return f"<Screen {self.device_name}>"
+
+    def _choice(self, accessor_name):
+        """Value of an enum or string accessor as a string"""
+        v = self.get(accessor_name)
+        return v if isinstance(v, str) else self.accessor(accessor_name).choices[v]
+
+    def _hdf5_path(self):
+        s = datetime.datetime.now().isoformat()
+        for c in ".-:":
+            s = s.replace(c, "_")
+        return os.path.join(self.hdf_save_location, f"{s}_{self.device_name}.h5")
+
+    def _image(self, image, orientation):
+        """``image`` in the old ``Screen.image`` shape, flipped by ``orientation``"""
+        # POSIT: element reshapes to (n_row, n_col); old Screen.image
+        # reshaped to (n_col, n_row), which slac-measurements expects
+        rv = image.reshape(image.shape[::-1])
+        # POSIT: same axes as the old Screen.flip_image (orient_x flips axis 0)
+        for i, n in enumerate(("orient_x", "orient_y")):
+            if orientation[n] == "Negative":
+                rv = numpy.flip(rv, i)
+        return rv
+
+    def _monitor_images(self, num_collect, timeout):
+        """New images from a monitor; fewer on timeout or error"""
+        o = self._orientation()
+        q = queue.Queue()
+        a = self.accessor("image")
+        rv = []
+        # POSIT: a monitor's first value is the current image, not a new one
+        skip = True
+        a.monitor(q.put)
+        try:
+            while len(rv) < num_collect:
+                try:
+                    u = q.get(timeout=timeout)
+                except queue.Empty:
+                    pkdlog(
+                        "timeout after {} of {} images {}", len(rv), num_collect, self
+                    )
+                    break
+                if "error" in u:
+                    pkdlog("error={} after {} images {}", u.error, len(rv), self)
+                    break
+                if "value" not in u:
+                    continue
+                if skip:
+                    skip = False
+                    continue
+                rv.append(self._image(u.value, o))
+        finally:
+            a.monitor_stop()
+        return rv
+
+    def _orientation(self):
+        return PKDict(
+            {
+                n: self._choice(n) if self.has_accessor(n) else None
+                for n in ("orient_x", "orient_y")
+            }
         )
-        self._last_save_filepath = filename
-        self._saving_images = False
-        print("save images finished.")
-        return
 
-    def _write_image_to_hdf5(
-        self,
-        images: np.ndarray,
-        filename: str,
-        extra_metadata: Optional[Dict[str, Any]] = None,
-    ):
-        """
-        Saves a set of images to the hdf_save_location with the filename provided.
-        Any metadata provided as extra_metadata will be attached to each dataset in the HDF5 file.
-        """
-        with h5py.File(filename, "a") as f:
-            capture_num = 0
-            for image in images:
-                # todo, check type-representation of images, are we sure they are unsigned-shorts??
-                dset = f.create_dataset(
-                    name=str(capture_num), data=image, dtype=np.ushort
-                )
-                [
-                    dset.attrs.update({key: value or h5py.Empty("f4")})
-                    for key, value in self.metadata
-                ]
-                if extra_metadata:
-                    # dset.attrs acts as a dictionary here
-                    # we update with original key if it isn't in our normal screen metadata
-                    # otherwise, prepend user_ to the key to retain all information.
-                    [
-                        (
-                            dset.attrs.update({key: value or h5py.Empty("f4")})
-                            if key not in self.metadata
-                            else dset.attrs.update({"user_" + key: value})
-                        )
-                        for key, value in extra_metadata.items()
-                    ]
-
-                capture_num += 1
-        return
-
-
-class ScreenCollection(DeviceCollection):
-    devices: Dict[str, SerializeAsAny[Screen]] = Field(alias="screens")
-
-    def __init__(self, *args, **kwargs):
-        super(ScreenCollection, self).__init__(*args, **kwargs)
-
-    @property
-    def screens(self) -> Dict[str, SerializeAsAny[Screen]]:
-        return self.devices
-
-    def set_hdf_save_location(self, location: str):
-        """Sets the HDF5 save location all of the screens in the collection."""
-        if not os.path.isdir(location):
-            raise AttributeError(
-                f"Could not set {location} HDF5 save location. Please provide an existing directory."
+    def _take_images(self, num_collect, extra_metadata, timeout):
+        """Collect images from a monitor, then write them all to HDF5"""
+        try:
+            p = self._hdf5_path()
+            self._write_hdf5(
+                self._monitor_images(num_collect, timeout), p, extra_metadata
             )
-        for _, screen in self.devices.items():
-            screen.hdf_save_location = location
+            self.last_save_filepath = p
+        finally:
+            self.is_saving_images = False
+
+    def _write_hdf5(self, images, path, extra_metadata):
+        m = PKDict({k: v for k, v in self.meta.items() if k != "accessor"})
+        x = PKDict(
+            {
+                ("user_" + k if k in m else k): v
+                for k, v in (extra_metadata or {}).items()
+            }
+        )
+        with h5py.File(path, "a") as f:
+            for i, image in enumerate(images):
+                # TODO: are images always unsigned shorts?
+                d = f.create_dataset(name=str(i), data=image, dtype=numpy.ushort)
+                for k, v in (m | x).items():
+                    d.attrs[k] = h5py.Empty("f4") if v is None else v
+
+
+class ScreenCollection(slac_devices.BaseModel):
+    screens: Dict[str, Screen]
+
+    def set_hdf_save_location(self, path):
+        """Set the directory for `Screen.save_images` files of every screen
+
+        Args:
+            path (str): existing directory
+        """
+        for s in self.screens.values():
+            s.set_hdf_save_location(path)
+
+    @field_validator("screens", mode="before")
+    def validate_screens(cls, v):
+        rv = {}
+        for n, s in v.items():
+            if not isinstance(s, Screen):
+                try:
+                    s = Screen(n)
+                except slac_devices.element.DeviceError as e:
+                    pkdlog("skipping screen={} error={}", n, e)
+                    continue
+            rv[n] = s
+        return rv

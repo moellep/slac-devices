@@ -230,15 +230,11 @@ class Area(slac_devices.BaseModel):
         mode="before",
     )
     def validate_screens(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_screens = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="screens",
-            device_data=v,
-            device_class=Screen,
-        )
-        if not valid_screens:
+        if not v:
             return None
-        return ScreenCollection.model_construct(devices=valid_screens)
+        if not isinstance(v, ScreenCollection):
+            v = ScreenCollection(screens=v)
+        return v if v.screens else None
 
     @field_validator(
         "toroid_collection",

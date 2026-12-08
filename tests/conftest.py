@@ -3,8 +3,19 @@
 from pykern.pkcollections import PKDict
 import pytest
 
-#: slac-db's DEV_CAMERA (slac_db.create.dummy): acquire choices and image size
-_CAMERA = PKDict(acquire_choices=("Done", "Acquire"), n_col=50, n_row=65)
+#: slac-db's DEV_CAMERA (slac_db.create.dummy): enum choices, image size,
+#: values and seconds between frames while acquiring
+_CAMERA = PKDict(
+    acquire_choices=("Done", "Acquire"),
+    frame_period=0.05,
+    n_col=50,
+    n_row=65,
+    orient_choices=("Positive", "Negative"),
+    ref_rate=10,
+    ref_rate_vme=30,
+    resolution=12,
+    sys_type_choices=("VME", "LinuxRT"),
+)
 
 _ENUM_CHOICES = ("Off", "On", "Fault")
 
@@ -16,6 +27,31 @@ _PUT_DELAY = 0.5
 
 #: seconds TEST:STALL* take to answer a read
 _STALL_DELAY = 1.5
+
+
+@pytest.fixture
+def dummy_db(monkeypatch, tmp_path):
+    """slac-db's dummy device db (DEV_CAMERA), built in a temporary directory
+
+    ``slac_db.create.dummy_db`` writes into slac-db's package data, so point
+    that at the temporary directory while it runs.
+    """
+    import slac_db.config
+    import slac_db.create
+    import slac_db.device
+
+    p = slac_db.device._db_path
+    slac_db.device._meta = None
+    with monkeypatch.context() as m:
+        m.setattr(
+            slac_db.config,
+            "package_data",
+            lambda: tmp_path,
+        )
+        slac_db.create.dummy_db()
+    yield
+    slac_db.device._meta = None
+    slac_db.device._db_path = p
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +121,9 @@ def _run_ioc():
         return instance.value
 
     class _Group(PVGroup):
+        #: frames published while acquiring
+        frame = 0
+
         camera_acquire = pvproperty(
             name="13SIM1:cam1:Acquire",
             value=_CAMERA.acquire_choices[0],
@@ -99,6 +138,33 @@ def _run_ioc():
         camera_n_bits = pvproperty(name="13SIM1:cam1:N_OF_BITS", value=12)
         camera_n_col = pvproperty(name="13SIM1:cam1:SizeX", value=_CAMERA.n_col)
         camera_n_row = pvproperty(name="13SIM1:cam1:SizeY", value=_CAMERA.n_row)
+        camera_orient_x = pvproperty(
+            name="13SIM1:X_ORIENT",
+            value=_CAMERA.orient_choices[0],
+            enum_strings=_CAMERA.orient_choices,
+            dtype=ChannelType.ENUM,
+        )
+        camera_orient_y = pvproperty(
+            name="13SIM1:Y_ORIENT",
+            value=_CAMERA.orient_choices[0],
+            enum_strings=_CAMERA.orient_choices,
+            dtype=ChannelType.ENUM,
+        )
+        camera_ref_rate = pvproperty(
+            name="13SIM1:cam1:ArrayRate_RBV", value=_CAMERA.ref_rate
+        )
+        camera_ref_rate_vme = pvproperty(
+            name="13SIM1:FRAME_RATE", value=_CAMERA.ref_rate_vme
+        )
+        camera_resolution = pvproperty(
+            name="13SIM1:RESOLUTION", value=_CAMERA.resolution
+        )
+        camera_sys_type = pvproperty(
+            name="13SIM1:SYS_TYPE",
+            value=_CAMERA.sys_type_choices[0],
+            enum_strings=_CAMERA.sys_type_choices,
+            dtype=ChannelType.ENUM,
+        )
         enum = pvproperty(
             name="TEST:ENUM",
             value="On",
@@ -113,6 +179,16 @@ def _run_ioc():
         stall3 = pvproperty(name="TEST:STALL3", value=0, get=_stall)
         string = pvproperty(name="TEST:STRING", value="hello", dtype=ChannelType.STRING)
         wave = pvproperty(name="TEST:WAVE", value=[1.0, 2.0, 3.0], max_length=3)
+
+        @camera_acquire.scan(period=_CAMERA.frame_period)
+        async def camera_acquire(self, instance, async_lib):
+            # while acquiring, each frame is every pixel set to the frame number
+            if instance.value != _CAMERA.acquire_choices[1]:
+                return
+            self.frame += 1
+            await self.camera_image.write(
+                [float(self.frame)] * (_CAMERA.n_row * _CAMERA.n_col)
+            )
 
         @slow.putter
         async def slow(self, instance, value):

@@ -6,33 +6,6 @@ Adapted from slicops.device
 :license: http://github.com/slaclab/slicops/LICENSE
 """
 
-import pytest
-
-
-@pytest.fixture
-def dummy_db(monkeypatch):
-    """slac-db's dummy device db (DEV_CAMERA), built in the work dir
-
-    ``slac_db.create.dummy_db`` writes into slac-db's package data, so point
-    that at the work dir while it runs.
-    """
-    from pykern import pkunit
-    import pathlib
-    import slac_db.config
-    import slac_db.create
-    import slac_db.device
-
-    p = slac_db.device._db_path
-    slac_db.device._meta = None
-    with monkeypatch.context() as m:
-        m.setattr(
-            slac_db.config, "package_data", lambda: pathlib.Path(pkunit.empty_work_dir())
-        )
-        slac_db.create.dummy_db()
-    yield
-    slac_db.device._meta = None
-    slac_db.device._db_path = p
-
 
 def test_basic(ioc, dummy_db):
     from pykern.pkunit import pkeq, pkexcept
@@ -67,6 +40,17 @@ def test_missing(ioc, dummy_db, monkeypatch):
             d.get("acquire")
     finally:
         d.destroy()
+
+
+def test_missing_required(dummy_db):
+    from pykern.pkunit import pkexcept
+    from slac_devices import element
+
+    class _Device(element.Device):
+        REQUIRED_ACCESSORS = ("image", "not_an_accessor")
+
+    with pkexcept("not_an_accessor"):
+        _Device("DEV_CAMERA")
 
 
 def test_monitor(ioc, dummy_db):

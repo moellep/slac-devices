@@ -5,7 +5,7 @@ import pykern.sql_db
 import slac_db
 import slac_db.db_to_yaml
 import slac_devices.element
-from slac_devices.screen import Screen, ScreenCollection
+from slac_devices.screen import Screen
 from slac_devices.magnet import Magnet, MagnetCollection
 from slac_devices.wire import Wire
 from slac_devices.lblm import LBLM
@@ -98,24 +98,6 @@ def create_magnet(
             return None
     else:
         return MagnetCollection(**device_data)
-
-
-def create_screen(
-    area: str = None, name: str = None
-) -> Union[None, Screen, ScreenCollection]:
-    device_data = slac_db.get_device(area=area, device_type="screens", name=name)
-    if not device_data:
-        return None
-    if name:
-        try:
-            # this data is not available from YAML directly in this form, so we add it here.
-            device_data.update({"name": name})
-            return Screen(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
-        return ScreenCollection(**device_data)
 
 
 def create_area(

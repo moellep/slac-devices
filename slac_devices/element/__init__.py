@@ -104,6 +104,19 @@ class Device:
         """
         return accessor_name in self.meta.accessor
 
+    def meta_dump(self):
+        """slac-db metadata as plain values, e.g. to save with a measurement
+
+        Returns:
+            PKDict: ``meta`` with ``accessor`` as ``{accessor_name: cs_address}``
+        """
+        return PKDict(
+            self.meta,
+            accessor=PKDict(
+                {k: v.cs_address for k, v in sorted(self.meta.accessor.items())}
+            ),
+        )
+
     def put(self, accessor_name, value):
         """Set accessor to value
 

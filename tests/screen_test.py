@@ -1,67 +1,82 @@
-_IMAGE_SHAPE = (20, 30)
-_NUM_CAPTURE = 100
+"""Test slac_devices.screen with slac-db's DEV_CAMERA and the soft IOC in conftest.py
+
+:copyright: Copyright (c) 2026 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
+"""
+
+_NUM_CAPTURE = 5
 
 
-def test_hdf5_saving():
-    _save_and_check(extra_metadata=None)
+def test_get_image(ioc, dummy_db):
+    from pykern.pkunit import pkeq
+    from slac_devices.screen import Screen
+    import numpy
+
+    s = Screen("DEV_CAMERA")
+    try:
+        # old Screen.image shape: (n_col, n_row)
+        i = s.get("image").reshape(ioc.camera.n_col, ioc.camera.n_row)
+        pkeq(i.tolist(), s.get_image().tolist())
+        s.put("orient_x", 1)
+        # POSIT: orient_x Negative flips axis 0 (as the old Screen did)
+        pkeq(numpy.flip(i, 0).tolist(), s.get_image().tolist())
+    finally:
+        s.put("orient_x", 0)
+        s.destroy()
 
 
-def test_hdf5_with_user_metadata():
-    from datetime import datetime
+def test_get_refresh_rate(ioc, dummy_db):
+    from pykern.pkunit import pkeq
+    from slac_devices.screen import Screen
 
+    s = Screen("DEV_CAMERA")
+    try:
+        pkeq(ioc.camera.ref_rate_vme, s.get_refresh_rate())
+        s.put("sys_type", ioc.camera.sys_type_choices.index("LinuxRT"))
+        pkeq(ioc.camera.ref_rate, s.get_refresh_rate())
+    finally:
+        s.put("sys_type", 0)
+        s.destroy()
+
+
+def test_meta_dump(dummy_db):
+    from pykern.pkunit import pkeq
+    from slac_devices.screen import Screen
+
+    d = Screen("DEV_CAMERA").meta_dump()
+    pkeq("DEV_AREA", d.area)
+    pkeq("13SIM1:image1:ArrayData", d.accessor.image)
+
+
+def test_save_images(ioc, dummy_db):
+    _save_and_check(ioc, extra_metadata=None)
+
+
+def test_save_images_extra_metadata(ioc, dummy_db):
     _save_and_check(
+        ioc,
         extra_metadata={
             "Comments": "Emittance Scan for HTR.",
             "QUAD1_BACT": 0.23,
-            "QUAD_1_UNITS": "kG",
-            "timestamp": str(datetime.now()),
+            "area": "user area",
         },
     )
 
 
-def test_serialization():
-    from pykern.pkunit import pkeq
-    from slac_devices.screen import Screen
-
-    s = _screen()
-    i = s.model_dump()
-    pkeq(
-        s.controls_information.PVs.image.pvname,
-        i["controls_information"]["PVs"]["image"],
-    )
-    # create screen from info dict
-    pkeq(s, Screen(**i))
-
-
-def _save_and_check(extra_metadata):
-    from datetime import datetime, timedelta
+def _save_and_check(ioc, extra_metadata):
     from pykern import pkunit
     from pykern.pkunit import pkeq, pkok
-    from unittest.mock import PropertyMock, patch
+    from slac_devices.screen import Screen
     import h5py
     import numpy
-    import os
     import time
 
-    s = _screen()
-    s.hdf_save_location = str(pkunit.empty_work_dir())
-    k = set(s.metadata.model_dump().keys())
+    s = Screen("DEV_CAMERA")
+    k = set(s.meta) - {"accessor"}
     if extra_metadata:
-        k.update(extra_metadata.keys())
-    t0 = datetime.now()
-    with (
-        patch(
-            "slac_devices.screen.Screen.image", new_callable=PropertyMock
-        ) as mock_image,
-        patch(
-            "slac_devices.screen.Screen.image_timestamp", new_callable=PropertyMock
-        ) as mock_timestamp,
-    ):
-        mock_image.return_value = numpy.zeros(shape=_IMAGE_SHAPE)
-        # return an incrementing timestamp each time .image_timestamp is accessed
-        mock_timestamp.side_effect = [
-            t0 + timedelta(seconds=i) for i in range(_NUM_CAPTURE * 10)
-        ]
+        k.update("user_area" if x == "area" else x for x in extra_metadata)
+    s.set_hdf_save_location(str(pkunit.empty_work_dir()))
+    s.put("acquire", 1)
+    try:
         for is_threaded in (True, False):
             s.save_images(
                 num_to_capture=_NUM_CAPTURE,
@@ -69,22 +84,17 @@ def _save_and_check(extra_metadata):
                 extra_metadata=extra_metadata,
             )
             while s.is_saving_images:
-                time.sleep(1)
-            p = s.last_save_filepath
-            pkok(os.path.exists(p), "expected file to exist: {}", p)
-            with h5py.File(p, "r") as f:
+                time.sleep(0.1)
+            with h5py.File(s.last_save_filepath, "r") as f:
                 pkeq(_NUM_CAPTURE, len(f))
-                for d in f:
-                    # metadata is stored as attributes in HDF5
-                    pkeq(k, set(f[d].attrs.keys()))
-                    pkok(
-                        numpy.array_equal(numpy.zeros(shape=_IMAGE_SHAPE), f[d]),
-                        "unexpected image data in dataset={}",
-                        d,
-                    )
-
-
-def _screen():
-    from slac_devices.reader import create_screen
-
-    return create_screen("BC1").screens["OTR11"]
+                v = []
+                for d in f.values():
+                    pkeq(k, set(d.attrs.keys()))
+                    pkeq((ioc.camera.n_col, ioc.camera.n_row), d.shape)
+                    # each frame is one value; see conftest.py
+                    pkeq(1, len(numpy.unique(d[()])))
+                    v.append(int(d[0, 0]))
+                pkok(len(set(v)) == _NUM_CAPTURE, "repeated frames={}", v)
+    finally:
+        s.put("acquire", 0)
+        s.destroy()
