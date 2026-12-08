@@ -1,7 +1,7 @@
 """One named EPICS value, read and written without knowing the protocol
 
-Private to slac-devices: `slac_devices.pv` uses it; other packages reach
-EPICS through devices.
+Private to slac-devices: `slac_devices.element` uses it; other packages
+reach EPICS through devices.
 
 For now every channel uses Channel Access through pyepics, in a narrow way
 that avoids the monitors and caches pyepics creates by default:

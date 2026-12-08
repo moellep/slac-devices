@@ -19,15 +19,15 @@ def test_command(ioc, dummy_db):
     m = Magnet("DEV_MAGNET")
     try:
         pkeq(ioc.magnet.ctrl_choices, m.accessor("ctrl").choices)
-        m.command("RESET")
-        pkeq("RESET", m.get_choice("ctrl"))
+        m.command(Magnet.RESET)
+        pkeq(Magnet.RESET, m.get_choice("ctrl"))
         # TRIM needs Ready
         with pkexcept(MagnetError):
-            m.command("TRIM")
+            m.command(Magnet.TRIM)
         with pkexcept(ValueError):
             m.command("NOT_A_COMMAND")
     finally:
-        m.command("Ready")
+        m.command(Magnet.READY)
         m.destroy()
 
 
@@ -61,7 +61,7 @@ def test_scan(ioc, dummy_db):
         b = []
         m.scan([1.0, -2.5, 3.0], function=lambda: b.append(m.get("bact")))
         pkeq([1.0, -2.5, 3.0], b)
-        pkeq("Ready", m.get_choice("ctrl"))
+        pkeq(Magnet.READY, m.get_choice("ctrl"))
     finally:
         m.destroy()
 
@@ -74,12 +74,12 @@ def test_set_bctrl(ioc, dummy_db):
     try:
         m.set_bctrl(2.5)
         pkeq(2.5, m.get("bctrl"))
-        m.command("RESET")
+        m.command(Magnet.RESET)
         with pkexcept(MagnetError):
             m.set_bctrl(1.0)
         pkeq(2.5, m.get("bctrl"))
     finally:
-        m.command("Ready")
+        m.command(Magnet.READY)
         m.destroy()
 
 
