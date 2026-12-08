@@ -1,448 +1,145 @@
-from datetime import datetime
-from functools import wraps
+"""Magnets (quadrupoles, correctors, bends, solenoids), looked up by name in slac-db
+
+Read and write plain values with ``magnet.get(name)`` /
+``magnet.put(name, value)``, e.g. ``get("bact")``, ``put("bdes", 1.0)``.
+Issue a ``ctrl`` command (``TRIM``, ``PERTURB``, ``DEGAUSS``, ...) with
+``magnet.command(name)``; the commands are ``magnet.accessor("ctrl").choices``.
+``meta.l_eff`` (m) comes from slac-db.
+
+:copyright: Copyright (c) 2026 The Board of Trustees of the Leland Stanford Junior University, through SLAC National Accelerator Laboratory (subject to receipt of any required approvals from the U.S. Dept. of Energy).  All Rights Reserved.
+"""
+
+from pydantic import field_validator
+from pykern.pkdebug import pkdc, pkdlog, pkdp
+from typing import Dict
+import slac_devices
+import slac_devices.element
 import time
-from pydantic import (
-    Field,
-    PositiveFloat,
-    NonNegativeFloat,
-    SerializeAsAny,
-    PrivateAttr,
-)
-from typing import (
-    Dict,
-    List,
-    Optional,
-    Union,
-)
-from slac_devices.device import (
-    Device,
-    ControlInformation,
-    DeviceCollection,
-    Metadata,
-    PVSet,
-)
-from slac_devices.pv import PV
+
+#: |BDES - BACT| (kG or kG-m) below which a magnet is settled
+_B_TOLERANCE = 0.001
+
+#: ``ctrl`` commands that need the magnet to be ``Ready`` first
+_NEED_READY = frozenset(("CALIB", "DAC_ZERO", "PERTURB", "STDZ", "TRIM"))
+
+#: ``ctrl`` choice when the magnet is idle
+_READY = "Ready"
+
+#: seconds between BACT reads while waiting to settle
+_SETTLE_POLL = 0.1
+
+#: seconds to wait for BACT to reach BDES
+_SETTLE_TIMEOUT = 5
 
 
-class MagnetPVSet(PVSet):
-    bctrl: PV
-    bact: PV
-    bdes: PV
-    bcon: PV
-    ctrl: PV
-    bmin: PV
-    bmax: PV
-
-    def __init__(self, *args, **kwargs):
-        super(MagnetPVSet, self).__init__(*args, **kwargs)
-
-
-class MagnetControlInformation(ControlInformation):
-    PVs: SerializeAsAny[MagnetPVSet]
-    _ctrl_options: SerializeAsAny[Optional[Dict[str, int]]] = dict()
-    _ctrl_options_loaded: bool = PrivateAttr(default=False)
-
-    def __init__(self, *args, **kwargs):
-        super(MagnetControlInformation, self).__init__(*args, **kwargs)
-
-    def _load_ctrl_options(self):
-        if self._ctrl_options_loaded:
-            return
-
-        options = self.PVs.ctrl.get_ctrlvars(timeout=1)
-        if options is not None:
-            if "enum_strs" in options:
-                self._ctrl_options.update(
-                    {option: i for i, option in enumerate(options["enum_strs"])}
-                )
-            self._ctrl_options_loaded = True
-        else:
-            pvname = self.PVs.ctrl.pvname
-            msg = (
-                "Timed out waiting for control options from PV '%s'. The PV may be disconnected."
-                % pvname
-            )
-            raise TimeoutError(msg)
-
-    @property
-    def ctrl_options(self):
-        self._load_ctrl_options()
-        return self._ctrl_options
-
-
-class MagnetMetadata(Metadata):
-    l_eff: Optional[NonNegativeFloat] = None
-    b_tolerance: Optional[PositiveFloat] = None
-
-    def __init__(self, *args, **kwargs):
-        super(MagnetMetadata, self).__init__(*args, **kwargs)
-
-
-class MagnetTimeoutError(Exception):
-    """Raised when the magnet fails to settle within the allowed time"""
+class MagnetError(RuntimeError):
+    """Magnet can't do what was asked, e.g. not ``Ready`` for a command"""
 
     pass
 
 
-class Magnet(Device):
-    controls_information: SerializeAsAny[MagnetControlInformation]
-    metadata: SerializeAsAny[MagnetMetadata]
+class MagnetTimeoutError(MagnetError):
+    """Magnet didn't settle within the allowed time"""
 
-    def __init__(self, *args, **kwargs):
-        super(Magnet, self).__init__(*args, **kwargs)
+    pass
 
-    """ Decorators """
 
-    def check_state(f):
-        """Decorator to only allow transitions in 'Ready' state"""
+class Magnet(slac_devices.element.Device):
+    """Magnet
 
-        def decorated(self, *args, **kwargs):
-            if self.ctrl != "Ready":
-                print("Unable to perform action, magnet not in Ready state")
-                return
-            return f(self, *args, **kwargs)
+    Attributes:
+        device_name (str): MAD name, e.g. ``QE03``
+        meta (PKDict): slac-db metadata and accessors
+    """
 
-        return decorated
+    REQUIRED_ACCESSORS = ("bact", "bdes", "ctrl")
 
-    def check_options(options_to_check: Union[str, List]):
-        """Decorator to only allow :CTRL to be set if that option exists for the magnet"""
+    def command(self, name):
+        """Issue a ``ctrl`` command, e.g. ``TRIM``
 
-        def decorator(function):
-            @wraps(function)
-            def decorated(self, *args, **kwargs):
-                # convert single value to list.
-                if isinstance(options_to_check, str):
-                    options = [options_to_check]
-                for option in options:
-                    if option not in self.controls_information.ctrl_options:
-                        print(
-                            f"unable to perform process {option} with this magnet {self.name}"
-                        )
-                        return
-                return function(self, *args, **kwargs)
+        Args:
+            name (str): one of ``accessor("ctrl").choices``
+        Raises:
+            ValueError: the magnet has no such command
+            MagnetError: ``name`` needs the magnet to be ``Ready`` and it isn't
+        """
+        c = self.accessor("ctrl").choices
+        if name not in c:
+            raise ValueError(f"command={name} not in ctrl choices={c} {self}")
+        if name in _NEED_READY:
+            self._assert_ready(f"command={name}")
+        self.put("ctrl", c.index(name))
 
-            return decorated
+    def scan(self, scan_settings, function=None):
+        """Set BDES to each value, wait to settle, then call ``function``
 
-        return decorator
+        Args:
+            scan_settings (Iterable[float]): BDES values
+            function (callable): called with no arguments after each setting [None]
+        Raises:
+            see `set_bdes`
+        """
+        for s in scan_settings:
+            self.set_bdes(s)
+            if function:
+                function()
 
-    @property
-    def ctrl_options(self):
-        return self.controls_information.ctrl_options
+    def set_bctrl(self, value):
+        """Set BCTRL, if the magnet is ``Ready``
 
-    @property
-    def b_tolerance(self):
-        """Returns the field tolerance in kG or kGm"""
-        return self.metadata.b_tolerance
+        Args:
+            value (float): BCTRL (kG or kG-m)
+        Raises:
+            MagnetError: magnet isn't ``Ready``
+        """
+        self._assert_ready("set_bctrl")
+        self.put("bctrl", value)
 
-    @b_tolerance.setter
-    def b_tolerance(self, value):
-        if not isinstance(value, float):
-            return
-        self.metadata.b_tolerance = value
+    def set_bdes(self, value, b_tolerance=_B_TOLERANCE, settle_timeout=_SETTLE_TIMEOUT):
+        """Set BDES, TRIM, and wait for BACT to reach it
 
-    @property
-    def l_eff(self):
-        """Returns the effective length in meters"""
-        return self.metadata.l_eff
-
-    @l_eff.setter
-    def l_eff(self, value):
-        if not isinstance(value, float):
-            return
-        self.metadata.l_eff = value
-
-    @property
-    def bctrl(self) -> Union[float, int]:
-        return self.controls_information.PVs.bctrl.get()
-
-    @bctrl.setter
-    @check_state
-    def bctrl(self, val: Union[float, int]) -> None:
-        """Set bctrl value"""
-        if not (isinstance(val, float) or isinstance(val, int)):
-            print("you need to provide an int or float")
-            return
-        self.controls_information.PVs.bctrl.put(value=val)
-
-    @property
-    def bact(self) -> float:
-        """Get the BACT value"""
-        return self.controls_information.PVs.bact.get()
-
-    @property
-    def bdes(self) -> float:
-        """Get BDES value"""
-        return self.controls_information.PVs.bdes.get()
-
-    @bdes.setter
-    def bdes(self, bval) -> None:
-        self.controls_information.PVs.bdes.put(value=bval, wait=True)  # wait until PV has been set
-
-    @property
-    def ctrl(self) -> str:
-        """Get the current action on magnet"""
-        return self.controls_information.PVs.ctrl.get(as_string=True)
-
-    @property
-    def bcon(self) -> float:
-        """Get the configuration strength of magnet"""
-        return self.controls_information.PVs.bcon.get()
-
-    @property
-    def bmax(self) -> float:
-        """Get maximum magnetic field value in KG or KG-m^x."""
-        return self.controls_information.PVs.bmax.get()
-
-    @property
-    def bmin(self) -> float:
-        """Get minimum magnetic field value in kG or kG-m^x."""
-        return self.controls_information.PVs.bmin.get()
-
-    @property
-    def type(self) -> str:
-        return self.metadata.type
-
-    @property
-    def safe_level(self) -> float:
-        return self.metadata.safe_level
-
-    @property
-    def read_tolerance(self) -> float:
-        return self.metadata.read_tolerance
-
-    def is_bact_settled(self, b_tolerance: Optional[float] = 0.001) -> bool:
-        if b_tolerance:
-            return abs(self.bdes - self.bact) < b_tolerance
-        else:
-            return abs(self.bdes - self.bact) < 0.001
-
-    @check_options("TRIM")
-    @check_state
-    def trim(self) -> None:
-        """Issue trim command"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["TRIM"])
-
-    @check_options("PERTURB")
-    @check_state
-    def perturb(self) -> None:
-        """Issue perturb command"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["PERTURB"])
-
-    @check_options("BCON_TO_BDES")
-    def con_to_des(self) -> None:
-        """Issue con to des commands"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["BCON_TO_BDES"])
-
-    @check_options("SAVE_BDES")
-    def save_bdes(self) -> None:
-        """Save BDES"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["SAVE_BDES"])
-
-    @check_options("LOAD_BDES")
-    def load_bdes(self) -> None:
-        """Load BDES"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["LOAD_BDES"])
-
-    @check_options("UNDO_BDES")
-    def undo_bdes(self) -> None:
-        """Undo BDES"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["UNDO_BDES"])
-
-    @check_options("DAC_ZERO")
-    @check_state
-    def dac_zero(self) -> None:
-        """DAC zero magnet"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["DAC_ZERO"])
-
-    @check_options("CALIB")
-    @check_state
-    def calibrate(self) -> None:
-        """Calibrate magnet"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["CALIB"])
-
-    @check_options("STDZ")
-    @check_state
-    def standardize(self) -> None:
-        """Standardize magnet, when Degaussing is not available due to power supply."""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["STDZ"])
-
-    @check_options("RESET")
-    def reset(self) -> None:
-        """Reset magnet"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["RESET"])
-
-    @check_options("TURN_OFF")
-    def turn_off(self) -> None:
-        """Turn off magnet"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["TURN_OFF"])
-
-    @check_options("TURN_ON")
-    def turn_on(self) -> None:
-        """Turn on magnet"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["TURN_ON"])
-
-    @check_options("DEGAUSS")
-    def degauss(self):
-        """Degauss magnet"""
-        self.controls_information.PVs.ctrl.put(self.ctrl_options["DEGAUSS"])
-
-    def scan(
-        self,
-        scan_settings: List[float],
-        function: Optional[callable] = None,
-    ) -> None:
-        for setting in scan_settings:
-            self.set_bdes_with_validation(setting)
-            function() if function else None
-
-    def set_bdes_with_validation(self, bval: float, settle_timeout_in_seconds: int = 5):
-        self.bdes = bval
-        self.trim()
-        time_when_trim_started = datetime.now()
-        while not self.is_bact_settled(self.b_tolerance):
-            # Timeout if magnet takes too long to settle
-            if (
-                datetime.now() - time_when_trim_started
-            ).seconds > settle_timeout_in_seconds:
+        Args:
+            value (float): BDES (kG or kG-m)
+            b_tolerance (float): settled when |value - BACT| is less [0.001]
+            settle_timeout (float): seconds to wait [5]
+        Raises:
+            MagnetTimeoutError: BACT didn't settle in time
+            see `command`
+        """
+        self.put("bdes", value)
+        # POSIT: Channel Access delivers puts to one IOC in order, so TRIM
+        # sees the new BDES even though put doesn't wait
+        self.command("TRIM")
+        t = time.monotonic() + settle_timeout
+        # compare with value: a read of BDES may not have the put yet
+        while abs(value - self.get("bact")) >= b_tolerance:
+            if time.monotonic() > t:
                 raise MagnetTimeoutError(
-                    f"Took more than {settle_timeout_in_seconds} seconds for "
-                    f"{self.name}:BACT to reach {self.name}:BDES."
+                    f"BACT={self.get('bact')} not within {b_tolerance} of"
+                    + f" BDES={value} after {settle_timeout}s {self}"
                 )
-            time.sleep(0.1)
+            time.sleep(_SETTLE_POLL)
+
+    def __repr__(self):
+        return f"<Magnet {self.device_name}>"
+
+    def _assert_ready(self, action):
+        if (s := self.get_choice("ctrl")) != _READY:
+            raise MagnetError(f"ctrl={s} not {_READY} for {action} {self}")
 
 
-class MagnetCollection(DeviceCollection):
-    devices: Dict[str, SerializeAsAny[Magnet]] = Field(alias="magnets")
+class MagnetCollection(slac_devices.BaseModel):
+    magnets: Dict[str, Magnet]
 
-    def __init__(self, *args, **kwargs):
-        super(MagnetCollection, self).__init__(*args, **kwargs)
-
-    @property
-    def magnets(self) -> Dict[str, SerializeAsAny[Magnet]]:
-        """A dictionary (key=name, value=Magnet) to directly access magnet objects"""
-        return self.devices
-
-    def _seconds_since(self, time_to_check: datetime) -> int:
-        if not isinstance(time_to_check, datetime):
-            raise TypeError("Please provide a datetime object for comparison.")
-        return (datetime.now() - time_to_check).seconds
-
-    def _make_magnet_names_list_from_args(
-        self, args: Union[str, List[str], None]
-    ) -> List[str]:
-        magnet_names = args
-        if magnet_names:
-            if isinstance(magnet_names, str):
-                magnet_names = [args]
-        else:
-            magnet_names = list(self.devices.keys())
-        return magnet_names
-
-    def set_bdes(
-        self,
-        magnet_dict: Dict[str, float],
-        settle_timeout_in_seconds: int = 5,
-    ) -> None:
-        """
-        Set BDES and TRIMs for a set of magnets in the collection by providing settings in the following
-        form:
-
-        {'MAGB' : 1.0, 'MAGC' : 2.0, ..., 'MAGZ' : 3.0}
-
-        Automatically waits until each magnet is settled within a wait-time (default = 5 seconds)
-        """
-
-        if not magnet_dict:
-            return
-
-        for magnet, bval in magnet_dict.items():
-            try:
-                self.devices[magnet].bdes = bval
-                self.devices[magnet].trim()
-                time_when_trim_started = datetime.now()
-                while not self.devices[magnet].is_bact_settled():
-                    if (
-                        self._seconds_since(time_when_trim_started)
-                        > settle_timeout_in_seconds
-                    ):
-                        print(
-                            "Took more than ",
-                            settle_timeout_in_seconds,
-                            " seconds for ",
-                            magnet,
-                            ":BACT to reach ",
-                            magnet,
-                            ":BDES.",
-                        )
-                        break
-            except KeyError:
-                print(
-                    "You tried to set a magnet that does not exist.",
-                    f"{magnet} was not set to {bval}.",
-                )
-
-    def scan(
-        self,
-        scan_settings: List[Dict[str, float]],
-        function: Optional[callable] = None,
-    ) -> None:
-        """
-        Scans magnets given a list of magnet settings (Dict[magnet_name, bdes_value])
-        and calls the provided function after each setting is achieved.
-        """
-        for setting in scan_settings:
-            self.set_bdes(setting)
-            function() if function else None
-
-    def turn_off(
-        self,
-        magnets: Optional[Union[str, List]] = None,
-    ) -> None:
-        """Turns off the magnets provided"""
-        magnets_to_turn_off = self._make_magnet_names_list_from_args(magnets)
-        for magnet in magnets_to_turn_off:
-            try:
-                self.devices[magnet].turn_off()
-            except KeyError:
-                print(
-                    "Could not find ",
-                    magnet,
-                    " in magnet collection, unable to turn off.",
-                )
-
-    def turn_on(
-        self,
-        magnets: Optional[Union[str, List]] = None,
-    ) -> None:
-        """Turns on the magnets provided"""
-        magnets_to_turn_on = self._make_magnet_names_list_from_args(magnets)
-        for magnet in magnets_to_turn_on:
-            try:
-                self.devices[magnet].turn_on()
-            except KeyError:
-                print(
-                    "Could not find ",
-                    magnet,
-                    " in magnet collection, unable to turn on.",
-                )
-
-    def degauss(
-        self,
-        magnets: Optional[Union[str, List]] = None,
-    ) -> None:
-        """Perform a degauss for each magnet provided in the list"""
-        magnets_to_degauss = self._make_magnet_names_list_from_args(magnets)
-        if magnets_to_degauss:
-            if isinstance(magnets, str):
-                magnets_to_degauss = [magnets]
-        else:
-            magnets_to_degauss = list(self.devices.keys())
-        for magnet in magnets_to_degauss:
-            try:
-                self.devices[magnet].degauss()
-            except KeyError:
-                print(
-                    "Could not find ",
-                    magnet,
-                    " in magnet collection, unable to degauss.",
-                )
+    @field_validator("magnets", mode="before")
+    def validate_magnets(cls, v):
+        rv = {}
+        for n, m in v.items():
+            if not isinstance(m, Magnet):
+                try:
+                    m = Magnet(n)
+                except slac_devices.element.DeviceError as e:
+                    pkdlog("skipping magnet={} error={}", n, e)
+                    continue
+            rv[n] = m
+        return rv

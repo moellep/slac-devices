@@ -94,6 +94,17 @@ class Device:
         """
         return self.accessor(accessor_name).get()
 
+    def get_choice(self, accessor_name):
+        """Value of an enum accessor as its choice string
+
+        Args:
+            accessor_name (str): enum accessor, e.g. ``ctrl``
+        Returns:
+            str: choice for the current value
+        """
+        v = self.get(accessor_name)
+        return v if isinstance(v, str) else self.accessor(accessor_name).choices[v]
+
     def has_accessor(self, accessor_name):
         """Check whether device has accessor
 

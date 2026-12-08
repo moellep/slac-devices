@@ -19,6 +19,31 @@ _CAMERA = PKDict(
 
 _ENUM_CHOICES = ("Off", "On", "Fault")
 
+#: slac-db's DEV_MAGNET (slac_db.create.dummy): ctrl choices and limits.
+#: TRIM and PERTURB set BACT to BDES (at most bmax) and return ctrl to
+#: Ready; other commands leave ctrl at the command until Ready is put.
+_MAGNET = PKDict(
+    bmax=10.0,
+    bmin=-10.0,
+    ctrl_choices=(
+        "Ready",
+        "TRIM",
+        "PERTURB",
+        "BCON_TO_BDES",
+        "SAVE_BDES",
+        "LOAD_BDES",
+        "UNDO_BDES",
+        "DAC_ZERO",
+        "CALIB",
+        "STDZ",
+        "RESET",
+        "TURN_OFF",
+        "TURN_ON",
+        "DEGAUSS",
+    ),
+    trims=("TRIM", "PERTURB"),
+)
+
 #: seconds to wait for the IOC to answer its first read
 _IOC_START_TIMEOUT = 30
 
@@ -59,7 +84,8 @@ def ioc():
     """Run the IOC for one test module
 
     Returns:
-        PKDict: ``camera``, ``enum_choices``, ``put_delay`` and ``stall_delay``
+        PKDict: ``camera``, ``enum_choices``, ``magnet``, ``put_delay`` and
+            ``stall_delay``
     """
     from slicops import unit_util
     import epics
@@ -80,6 +106,7 @@ def ioc():
                 yield PKDict(
                     camera=_CAMERA,
                     enum_choices=_ENUM_CHOICES,
+                    magnet=_MAGNET,
                     put_delay=_PUT_DELAY,
                     stall_delay=_STALL_DELAY,
                 )
@@ -172,6 +199,18 @@ def _run_ioc():
             dtype=ChannelType.ENUM,
         )
         float = pvproperty(name="TEST:FLOAT", value=1.5)
+        magnet_bact = pvproperty(name="TEST:MAGNET:BACT", value=0.0)
+        magnet_bcon = pvproperty(name="TEST:MAGNET:BCON", value=0.0)
+        magnet_bctrl = pvproperty(name="TEST:MAGNET:BCTRL", value=0.0)
+        magnet_bdes = pvproperty(name="TEST:MAGNET:BDES", value=0.0)
+        magnet_bmax = pvproperty(name="TEST:MAGNET:BMAX", value=_MAGNET.bmax)
+        magnet_bmin = pvproperty(name="TEST:MAGNET:BMIN", value=_MAGNET.bmin)
+        magnet_ctrl = pvproperty(
+            name="TEST:MAGNET:CTRL",
+            value=_MAGNET.ctrl_choices[0],
+            enum_strings=_MAGNET.ctrl_choices,
+            dtype=ChannelType.ENUM,
+        )
         int = pvproperty(name="TEST:INT", value=7)
         slow = pvproperty(name="TEST:SLOW", value=0)
         stall1 = pvproperty(name="TEST:STALL1", value=0, get=_stall)
@@ -189,6 +228,13 @@ def _run_ioc():
             await self.camera_image.write(
                 [float(self.frame)] * (_CAMERA.n_row * _CAMERA.n_col)
             )
+
+        @magnet_ctrl.putter
+        async def magnet_ctrl(self, instance, value):
+            if value not in _MAGNET.trims:
+                return value
+            await self.magnet_bact.write(min(self.magnet_bdes.value, _MAGNET.bmax))
+            return _MAGNET.ctrl_choices[0]
 
         @slow.putter
         async def slow(self, instance, value):

@@ -55,7 +55,7 @@ class Screen(slac_devices.element.Device):
         Returns:
             int: frames per second
         """
-        t = self._choice("sys_type")
+        t = self.get_choice("sys_type")
         if t == "VME":
             return self.get("ref_rate_vme")
         if t == "LinuxRT":
@@ -103,11 +103,6 @@ class Screen(slac_devices.element.Device):
 
     def __repr__(self):
         return f"<Screen {self.device_name}>"
-
-    def _choice(self, accessor_name):
-        """Value of an enum or string accessor as a string"""
-        v = self.get(accessor_name)
-        return v if isinstance(v, str) else self.accessor(accessor_name).choices[v]
 
     def _hdf5_path(self):
         s = datetime.datetime.now().isoformat()
@@ -160,7 +155,7 @@ class Screen(slac_devices.element.Device):
     def _orientation(self):
         return PKDict(
             {
-                n: self._choice(n) if self.has_accessor(n) else None
+                n: self.get_choice(n) if self.has_accessor(n) else None
                 for n in ("orient_x", "orient_y")
             }
         )

@@ -5,8 +5,9 @@ import pykern.sql_db
 import slac_db
 import slac_db.db_to_yaml
 import slac_devices.element
+import warnings
 from slac_devices.screen import Screen
-from slac_devices.magnet import Magnet, MagnetCollection
+from slac_devices.magnet import Magnet
 from slac_devices.wire import Wire
 from slac_devices.lblm import LBLM
 from slac_devices.pmt import PMT
@@ -53,18 +54,15 @@ def create_device(name):
         slac_devices.element.DeviceError: name is not in slac_db, its type is
             not supported, or its slac_db record is unusable (e.g. PMT755 has
             no qdcraw accessor).
-        pydantic.ValidationError: device fails validation.
     """
     try:
         d = slac_db.db_to_yaml.get_device(name)
     except pykern.sql_db.NoRows as e:
         raise slac_devices.element.DeviceError(f"unknown device={name}") from e
-    c = d and _CONSTRUCTOR_MAP.get(d.pop("yaml_type"))
+    c = d and _CONSTRUCTOR_MAP.get(d["yaml_type"])
     if c is None:
         raise slac_devices.element.DeviceError(f"unsupported type for device={name}")
-    if issubclass(c, slac_devices.element.Device):
-        return c(name)
-    return c(**d)
+    return c(name)
 
 
 def create_many_devices(names):
@@ -82,22 +80,26 @@ def create_many_devices(names):
     return {n: create_device(n) for n in dict.fromkeys(names)}
 
 
-def create_magnet(
-    area: str = None, name: str = None
-) -> Union[None, Magnet, MagnetCollection]:
-    device_data = slac_db.get_device(area=area, device_type="magnets", name=name)
-    if not device_data:
-        return None
-    if name:
-        try:
-            # this data is not available from YAML directly in this form, so we add it here.
-            device_data.update({"name": name})
-            return Magnet(**device_data)
-        except ValidationError as field_error:
-            print(field_error)
-            return None
-    else:
-        return MagnetCollection(**device_data)
+def create_magnet(area=None, name=None):
+    """Deprecated: use `create_device`
+
+    Args:
+        area (str): ignored
+        name (str): MAD magnet name
+    Returns:
+        Magnet: magnet
+    Raises:
+        slac_devices.element.DeviceError: ``name`` is not a usable magnet
+    """
+    warnings.warn(
+        "create_magnet is deprecated; use create_device(name)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    rv = create_device(name)
+    if not isinstance(rv, Magnet):
+        raise slac_devices.element.DeviceError(f"not a magnet device={name}")
+    return rv
 
 
 def create_area(

@@ -33,48 +33,7 @@ from slac_devices.toroid import Toroid, ToroidCollection
 from slac_devices.tcav import TCAV, TCAVCollection
 
 from pydantic import SerializeAsAny, Field, field_validator
-from pydantic import ValidationError, ValidationInfo
-
-
-def _prune_invalid_devices(
-    area_name: str,
-    device_type: str,
-    device_data: Dict[str, Any],
-    device_class,
-) -> Union[Dict[str, Any], None]:
-    if not device_data:
-        return None
-
-    if not isinstance(device_data, dict):
-        print(
-            f"Skipping {device_type} collection in {area_name}: "
-            + "collection payload is not a dictionary."
-        )
-        return None
-
-    valid_devices = {}
-    for name, payload in device_data.items():
-        if not isinstance(payload, dict):
-            print(
-                f"Skipping {device_type} {name} in {area_name}: "
-                + "device definition is not a dictionary."
-            )
-            continue
-
-        payload_copy = dict(payload)
-        payload_copy["name"] = name
-        try:
-            device = device_class(**payload_copy)
-        except (ValidationError, TypeError, Exception) as field_error:
-            print(
-                f"Skipping invalid {device_type} {name} in {area_name}: {field_error}"
-            )
-            continue
-        valid_devices[name] = device
-
-    if not valid_devices:
-        return None
-    return valid_devices
+from pydantic import ValidationInfo
 
 
 class Area(slac_devices.BaseModel):
@@ -204,26 +163,16 @@ class Area(slac_devices.BaseModel):
             + f"counts={counts}, populated_types={populated_types})"
         )
 
-    @classmethod
-    def _area_name_from_info(cls, info: ValidationInfo) -> str:
-        if info and info.data and "name" in info.data:
-            return str(info.data["name"])
-        return "<unknown>"
-
     @field_validator(
         "magnet_collection",
         mode="before",
     )
     def validate_magnets(cls, v: Dict[str, Any], info: ValidationInfo):
-        valid_magnets = _prune_invalid_devices(
-            area_name=cls._area_name_from_info(info),
-            device_type="magnets",
-            device_data=v,
-            device_class=Magnet,
-        )
-        if not valid_magnets:
+        if not v:
             return None
-        return MagnetCollection.model_construct(devices=valid_magnets)
+        if not isinstance(v, MagnetCollection):
+            v = MagnetCollection(magnets=v)
+        return v if v.magnets else None
 
     @field_validator(
         "screen_collection",

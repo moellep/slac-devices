@@ -38,15 +38,6 @@ class TestBeampathRepr(unittest.TestCase):
 class TestBeampathDeviceCounts(unittest.TestCase):
     """Test Beampath device counting."""
 
-    def setUp(self):
-        """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
-        self.mock_ctrl = self.mock_magnet_pv_patch.start()
-        self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
-
-    def tearDown(self):
-        self.mock_magnet_pv_patch.stop()
-
     def test_device_counts_empty_beampath(self):
         """Test _device_counts for empty beampath."""
         bp = Beampath.model_construct(name="EMPTY_BP", areas=None)
@@ -78,15 +69,6 @@ class TestBeampathDeviceCounts(unittest.TestCase):
 
 class TestBeampathFindDevice(unittest.TestCase):
     """Test Beampath device finding."""
-
-    def setUp(self):
-        """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
-        self.mock_ctrl = self.mock_magnet_pv_patch.start()
-        self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
-
-    def tearDown(self):
-        self.mock_magnet_pv_patch.stop()
 
     def test_find_device_not_found(self):
         """Test find_device returns None when device doesn't exist."""
@@ -157,15 +139,6 @@ class TestBeampathFindDevice(unittest.TestCase):
 
 class TestBeampathAggregationMethods(unittest.TestCase):
     """Test Beampath aggregation methods like get_all_magnets."""
-
-    def setUp(self):
-        """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
-        self.mock_ctrl = self.mock_magnet_pv_patch.start()
-        self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
-
-    def tearDown(self):
-        self.mock_magnet_pv_patch.stop()
 
     def test_get_all_magnets_empty(self):
         """Test get_all_magnets with no magnets."""
@@ -283,15 +256,6 @@ class TestBeampathAggregationMethods(unittest.TestCase):
 
 class TestBeampathProperties(unittest.TestCase):
     """Test Beampath properties (aliases for get_all_* methods)."""
-
-    def setUp(self):
-        """Set up test fixtures."""
-        self.mock_magnet_pv_patch = patch("slac_devices.pv.PV.get_ctrlvars")
-        self.mock_ctrl = self.mock_magnet_pv_patch.start()
-        self.mock_ctrl.return_value = {"enum_strs": tuple("READY")}
-
-    def tearDown(self):
-        self.mock_magnet_pv_patch.stop()
 
     def test_all_magnets_property(self):
         """Test magnets property."""
